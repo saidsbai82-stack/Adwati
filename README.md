@@ -1,7 +1,12 @@
 # أدواتي — صندوق الأدوات المتكامل
 
-تطبيق ويب عربي (RTL) يجمع أدوات الملفات اليومية في مكان واحد، وكل المعالجة تتم
-**على جهاز المستخدم داخل المتصفح** — لا تُرفع أي ملفات إلى خادم.
+تطبيق أندرويد (APK) عبر Capacitor + تطبيق ويب عربي (RTL) يجمع أدوات الملفات
+اليومية في مكان واحد، وكل المعالجة تتم **على جهاز المستخدم** — لا تُرفع أي
+ملفات إلى خادم، ولا يوجد خادم أصلًا: «ملفاتي» وسلة المحذوفات في IndexedDB،
+والمفضلة والإعدادات واللغة وسجل التحويلات في localStorage.
+
+- **معرّف التطبيق**: `com.learnwithbrotes.adawati`
+- **الاسم**: أدواتي
 
 ## المميزات
 
@@ -27,37 +32,88 @@
 
 ## التقنية
 
-- React 19 + TypeScript + Tailwind CSS 4، والبناء بـ Bun.
-- مكتبات المعالجة على الجهاز: `pdf-lib`، `jszip`، `xlsx`، `html2canvas`،
+- React 19 + TypeScript + Tailwind CSS 4، والبناء بـ Vite.
+- Capacitor 9 لتغليف التطبيق كـ APK أندرويد (مجلد `android/` جاهز).
+- مكتبات المعالجة على الجهاز: `pdf-lib`، `xlsx`، `html2canvas`،
   `lucide-react`، ومحركا PDF.js وTesseract (OCR) يُحمَّلان عند أول استعمال فقط.
-- خط **Tajawal** يُحمَّل من Google Fonts (انظر `client/index.html`)؛ ملفات الخط
+- خط **Tajawal** يُحمَّل من Google Fonts (انظر `index.html`)؛ ملفات الخط
   الثنائية غير مضمّنة في هذا المستودع.
 
-## التشغيل محليًا
+## بناء APK على Windows (خطوة بخطوة)
 
-المتطلبات: [Bun](https://bun.sh) 1.3 أو أحدث.
+المتطلبات: Node.js 20 أو أحدث، وAndroid Studio (مع Android SDK وJava JBR
+المدمج فيه).
 
-```bash
-bun install
-bun run build        # بناء الخادم والعميل
-bun run typecheck    # فحص الأنواع
+افتح PowerShell داخل مجلد المشروع، ثم:
+
+```powershell
+# 1) تثبيت الحزم
+npm.cmd install
+
+# 2) بناء الويب ومزامنته مع مشروع أندرويد
+npm.cmd run cap:sync
+
+# 3) فتح مشروع أندرويد في Android Studio
+npm.cmd run cap:open
 ```
 
-> ملحوظة: واجهة العميل مبنية أصلًا كتطبيق ويب مستضاف، وتعتمد على حزمة
-> `@hatch/space-sdk` الخاصة بمنصة الاستضافة (عميل الإجراءات والبناء في
-> `client/build.mjs`)، وهي غير منشورة على npm العام؛ لذلك لن يكتمل
-> `bun install` / البناء خارج تلك المنصة دون توفير بديل متوافق لهذه الحزمة.
-> بقية التبعيات في `package.json` بإصدارات npm العامة.
+في Android Studio:
+
+1. انتظر انتهاء مزامنة Gradle (الشريط أسفل النافذة).
+2. لبناء APK تجريبي: من القائمة **Build ← Build App Bundle(s) / APK(s) ←
+   Build APK(s)**.
+3. عند الانتهاء اضغط **locate** في الإشعار؛ تجد الملف في
+   `android\app\build\outputs\apk\debug\app-debug.apk` — انسخه إلى الهاتف
+   وثبّته للتجربة.
+
+بديل من PowerShell مباشرة (بعد الخطوتين 1 و2):
+
+```powershell
+npm.cmd run android:debug
+# الناتج: android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+### نسخة النشر (Google Play)
+
+1. في Android Studio: **Build ← Generate Signed App Bundle / APK**.
+2. اختر **Android App Bundle**، وأنشئ keystore جديدًا أو اختر الموجود.
+   ⚠️ احتفظ بملف الـ keystore وكلمات سره في مكان آمن — فقدانه يعني عدم
+   القدرة على تحديث التطبيق في Play Store. الـ keystore غير مرفوع إلى هذا
+   المستودع (مستبعد في `.gitignore`).
+3. اختر **release** ثم **Finish**؛ الناتج `.aab` جاهز للرفع إلى Play Console.
+4. قبل كل إصدار جديد ارفع `versionCode` و`versionName` في
+   `android/app/build.gradle`.
+
+### بعد أي تعديل على كود الويب
+
+```powershell
+npm.cmd run cap:sync
+```
+
+ثم أعد البناء في Android Studio.
+
+## التشغيل كويب محليًا
+
+```powershell
+npm.cmd install
+npm.cmd run dev        # خادم تطوير Vite
+npm.cmd run build      # بناء إنتاجي في dist\
+npm.cmd run typecheck  # فحص الأنواع
+```
 
 ## بنية المشروع
 
 ```
 client/src/          واجهة المستخدم (المكونات، الأدوات، الترجمة، المحركات)
-server/src/          إجراءات الخادم (فحص صحة فقط؛ المعالجة على الجهاز)
-drizzle/             مخطط قاعدة البيانات
+index.html           صفحة الدخول (Vite)
+vite.config.ts       إعداد البناء
+capacitor.config.ts  إعداد Capacitor (المعرّف، الاسم، مجلد الويب)
+android/             مشروع أندرويد الأصلي (Capacitor)
 ```
 
 ## الخصوصية
 
 كل المعالجة محلية: الملفات التي تختارها لا تغادر جهازك، ولا يستطيع التطبيق
-قراءة ملفات الجهاز إلا بعد إذنك واختيارك للمجلدات بنفسك.
+قراءة ملفات الجهاز إلا بعد إذنك واختيارك للمجلدات بنفسك. أذونات أندرويد
+المطلوبة (الكاميرا للماسح وQR، قراءة الوسائط) معلنة في
+`android/app/src/main/AndroidManifest.xml`.

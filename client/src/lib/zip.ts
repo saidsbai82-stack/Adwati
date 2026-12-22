@@ -3,7 +3,15 @@
 // CompressionStream/DecompressionStream for DEFLATE when available,
 // falling back to stored (uncompressed) entries for writing.
 
-import { bytesToBase64 } from "@hatch/space-sdk/client";
+/** Uint8Array -> base64 (chunked to avoid call-stack limits). */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);

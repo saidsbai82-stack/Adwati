@@ -213,7 +213,7 @@ export function App() {
     <div dir={prefs.lang === "ar" ? "rtl" : "ltr"} lang={prefs.lang} className="min-h-screen bg-[var(--bg)] pb-24 text-[var(--text)]">
 
       {screen.name === "home" && (
-        <Home actions={actions} recent={recent} onFilesChanged={refreshCount} />
+        <Home actions={actions} recent={recent} />
       )}
       {screen.name === "tools" && <Tools actions={actions} />}
       {screen.name === "files" && (
@@ -231,7 +231,7 @@ export function App() {
         (() => {
           const tool = toolById(screen.toolId);
           if (!tool)
-            return <Home actions={actions} recent={recent} onFilesChanged={refreshCount} />;
+            return <Home actions={actions} recent={recent} />;
           if (tool.id === "merge") {
             return (
               <MergeScreen

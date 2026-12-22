@@ -28,14 +28,7 @@ import { formatBytes } from "../lib/util";
 import { TOOLS } from "../tools";
 import { Badge, BrandMark, LanguagePicker, StoredFileRow, type AppActions } from "./ui";
 
-export function Home({
-  actions,
-  onFilesChanged,
-}: {
-  actions: AppActions;
-  recent: string[];
-  onFilesChanged: () => void;
-}) {
+export function Home({ actions }: { actions: AppActions; recent: string[] }) {
   const prefs = usePrefs();
   const [showLanguages, setShowLanguages] = useState(false);
   const openInput = useRef<HTMLInputElement>(null);

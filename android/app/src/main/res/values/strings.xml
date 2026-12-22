@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">أدواتي</string>
+    <string name="title_activity_main">أدواتي</string>
+    <string name="package_name">com.learnwithbrotes.adawati</string>
+    <string name="custom_url_scheme">com.learnwithbrotes.adawati</string>
+</resources>
