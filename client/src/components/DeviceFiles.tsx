@@ -75,6 +75,7 @@ import {
   type FsDirHandle,
   type FsFileHandle,
 } from "../lib/device";
+import { DeviceStorage, isNativeAndroid, nativeUrl, scanPhone } from "../lib/native";
 import { listLibrary, listTrash, saveToLibrary } from "../lib/store";
 import { extOf, kindOf, relativeDate, type FileKind } from "../lib/util";
 import { ErrorNote, PrimaryButton, Spinner, type AppActions } from "./ui";
@@ -93,6 +94,8 @@ interface IndexedFile {
   dir: string;
   file?: File;
   fileHandle?: FsFileHandle;
+  /** المسار الكامل على الهاتف (تطبيق أندرويد فقط) */
+  nativePath?: string;
 }
 
 interface FolderNode {
@@ -117,7 +120,7 @@ interface Index {
   truncated: boolean;
 }
 
-const MAX_FILES = 20000;
+const MAX_FILES = isNativeAndroid ? 40000 : 20000;
 const LARGE_BYTES = 10 * 1024 * 1024;
 const RECENT_LIMIT = 100;
 
@@ -235,6 +238,24 @@ function buildIndex(
   return { rootName, roots, files, root, truncated };
 }
 
+/** فحص تخزين الهاتف كله عبر الإضافة الأصلية. */
+async function scanNative(fresh: boolean): Promise<Index> {
+  const scan = await scanPhone(MAX_FILES, fresh);
+  const files: IndexedFile[] = scan.files.map((f) => {
+    const slash = f.path.lastIndexOf("/");
+    return {
+      id: f.path,
+      name: f.path.slice(slash + 1),
+      size: f.size,
+      modified: f.modified,
+      type: "",
+      dir: slash >= 0 ? f.path.slice(0, slash) : "",
+      nativePath: `${scan.root}/${f.path}`,
+    };
+  });
+  return buildIndex("الهاتف", files, scan.truncated, scan.folders);
+}
+
 /** دمج مجلد جديد في العرض الحالي: كل جذر يصبح مجلدًا أعلى باسمه. */
 function mergeIndexes(current: Index, next: Index): Index {
   const prefix = (files: IndexedFile[], label: string) =>
@@ -276,6 +297,12 @@ function folderAt(root: FolderNode, path: string): FolderNode | null {
 async function fileOf(entry: IndexedFile): Promise<File> {
   if (entry.file) return entry.file;
   if (entry.fileHandle) return entry.fileHandle.getFile();
+  if (entry.nativePath) {
+    const response = await fetch(nativeUrl(entry.nativePath));
+    if (!response.ok) throw new Error("تعذّر قراءة الملف");
+    const blob = await response.blob();
+    return new File([blob], entry.name, { type: blob.type, lastModified: entry.modified });
+  }
   throw new Error("تعذّر قراءة الملف");
 }
 
@@ -470,6 +497,11 @@ function KindOutlineIcon({ name, type }: { name: string; type: string }) {
 function DeviceThumb({ entry }: { entry: IndexedFile }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
+    // على الهاتف تُعرض الصورة من مسارها مباشرة دون نسخها في الذاكرة
+    if (entry.nativePath) {
+      setUrl(nativeUrl(entry.nativePath));
+      return;
+    }
     let alive = true;
     let objectUrl = "";
     void fileOf(entry)
@@ -485,7 +517,7 @@ function DeviceThumb({ entry }: { entry: IndexedFile }) {
     };
   }, [entry]);
   if (!url) return <KindOutlineIcon name={entry.name} type={entry.type} />;
-  return <img src={url} alt="" className="h-9 w-9 shrink-0 rounded-[8px] object-cover" />;
+  return <img src={url} alt="" loading="lazy" className="h-9 w-9 shrink-0 rounded-[8px] object-cover" />;
 }
 
 /** بطاقة قسم بيضاء: أيقونة في مربع ملوّن خفيف واسم وعدّاد وحجم، كما في الصورة. */
@@ -754,6 +786,46 @@ export function DeviceFiles({
     [actions, onSaved],
   );
 
+  /** نافذة طلب الإذن داخل تطبيق أندرويد */
+  const [askAccess, setAskAccess] = useState(false);
+
+  const loadPhone = useCallback(
+    async (fresh: boolean) => {
+      setScanning(true);
+      setError("");
+      try {
+        adopt(await scanNative(fresh));
+      } catch {
+        setError("تعذّرت قراءة ملفات الهاتف. تأكد من منح الإذن ثم حاول من جديد.");
+      } finally {
+        setScanning(false);
+      }
+    },
+    [adopt],
+  );
+
+  const grantAndScan = async () => {
+    setAskAccess(false);
+    setGrantSheet(null);
+    setNewSheet(false);
+    setManageSheet(false);
+    setDeviceSheet(false);
+    setMenu("none");
+    try {
+      const { granted } = await DeviceStorage.requestAccess();
+      if (granted) await loadPhone(true);
+      else setError("لم يُمنح الإذن. فعّل «السماح بالوصول إلى كل الملفات» لتظهر ملفاتك.");
+    } catch {
+      setError("تعذّر طلب الإذن على هذا الهاتف.");
+    }
+  };
+
+  // على الهاتف لا توجد مجلدات للاختيار: كل أزرار الاختيار تطلب الإذن ثم تفحص
+  useEffect(() => {
+    if (isNativeAndroid && (deviceSheet || grantSheet)) void grantAndScan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deviceSheet, grantSheet]);
+
   useEffect(() => {
     void lastDirectory().then(setRemembered);
     void listLibrary()
@@ -765,6 +837,12 @@ export function DeviceFiles({
     // آخر عرض يظهر مباشرة عند الدخول بعدّاداته الحقيقية: نسخ الملفات
     // إن حُفظت، وإلا بياناته الوصفية (إحصائيات بلا فتح حتى إذن جديد).
     void (async () => {
+      if (isNativeAndroid) {
+        const { granted } = await DeviceStorage.checkAccess();
+        if (granted) await loadPhone(false);
+        else setAskAccess(true);
+        return;
+      }
       const [cached, meta] = await Promise.all([cachedDeviceFiles(), cachedInventoryMeta()]);
       if (grantedRef.current) return;
       if (meta && (!cached || meta.savedAt > cached.savedAt)) {
@@ -826,6 +904,7 @@ export function DeviceFiles({
   );
 
   const chooseFolder = async (add = false) => {
+    if (isNativeAndroid) return grantAndScan();
     setError("");
     setMenu("none");
     setGrantSheet(null);
@@ -852,6 +931,7 @@ export function DeviceFiles({
   };
 
   const chooseFiles = async (add = false) => {
+    if (isNativeAndroid) return grantAndScan();
     setError("");
     setMenu("none");
     setGrantSheet(null);
@@ -888,7 +968,8 @@ export function DeviceFiles({
 
   const refresh = () => {
     setMenu("none");
-    if (grantedDir.current) void openDirectory(grantedDir.current);
+    if (isNativeAndroid) void grantAndScan();
+    else if (grantedDir.current) void openDirectory(grantedDir.current);
     else actions.notify("اختر مجلدًا أولًا ليتحدّث العرض");
   };
 
@@ -1199,7 +1280,7 @@ export function DeviceFiles({
 
   const openEntry = (entry: IndexedFile) => {
     setRowMenu(null);
-    if (!entry.file && !entry.fileHandle) {
+    if (!entry.file && !entry.fileHandle && !entry.nativePath) {
       actions.notify("هذا من آخر عرض محفوظ — اختر مجلده مجددًا لفتح الملف");
       return;
     }
@@ -1991,7 +2072,7 @@ export function DeviceFiles({
         </section>
       </div>
 
-      <p className="mt-5 rounded-[16px] bg-[var(--surface-2)] px-4 py-3 text-[13px] font-semibold leading-relaxed text-[var(--dim)]">
+      <p hidden={isNativeAndroid} className="mt-5 rounded-[16px] bg-[var(--surface-2)] px-4 py-3 text-[13px] font-semibold leading-relaxed text-[var(--dim)]">
         الإحصائيات تشمل فقط المجلدات التي اخترتها، لأن المتصفح لا يقرأ الهاتف
         كله دون إذنك. أضف مجلدًا آخر لتقترب الصورة من كل ما في هاتفك.
       </p>
@@ -2277,7 +2358,7 @@ export function DeviceFiles({
                   <StorageDonut groups={donutGroups} total={totalSize} />
                 </div>
                 <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#d7deee] pt-3 dark:border-[var(--border)]">
-                  {index && (
+                  {index && !isNativeAndroid && (
                     <button
                       type="button"
                       onClick={() => setDeviceSheet(true)}
@@ -2585,7 +2666,33 @@ export function DeviceFiles({
         )}
 
 
-      {deviceSheet &&
+      {askAccess &&
+        bottomSheet(
+          "إذن الوصول إلى الملفات",
+          <>
+            <h2 className="text-[19px] font-extrabold">السماح بالوصول إلى ملفاتك</h2>
+            <p className="mt-1.5 leading-relaxed text-[var(--dim)]">
+              لعرض ملفات هاتفك وإحصائياتها يحتاج «أدواتي» إلى إذنك. في الشاشة التالية
+              فعّل الإذن ثم ارجع إلى التطبيق. الملفات تبقى على هاتفك ولا تُرفع.
+            </p>
+            <div className="mt-4 flex flex-col gap-2.5 pb-5">
+              <PrimaryButton onClick={() => void grantAndScan()} ariaLabel="السماح بالوصول">
+                <FolderOpen size={20} />
+                السماح بالوصول
+              </PrimaryButton>
+              <button
+                type="button"
+                onClick={() => setAskAccess(false)}
+                className="py-2 font-bold text-[var(--dim)] transition active:scale-95"
+              >
+                ليس الآن
+              </button>
+            </div>
+          </>,
+          () => setAskAccess(false),
+        )}
+
+      {deviceSheet && !isNativeAndroid &&
         bottomSheet(
           "محتويات الجهاز",
           <>
@@ -2630,7 +2737,7 @@ export function DeviceFiles({
           () => setDeviceSheet(false),
         )}
 
-      {grantSheet &&
+      {grantSheet && !isNativeAndroid &&
         bottomSheet(
           "اختيار ملفات من الجهاز",
           <>

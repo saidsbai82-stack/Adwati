@@ -1,0 +1,34 @@
+// قراءة تخزين الهاتف داخل تطبيق أندرويد (DeviceStoragePlugin.java).
+
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+export interface NativeScan {
+  root: string;
+  files: { path: string; size: number; modified: number }[];
+  folders: string[];
+  truncated: boolean;
+}
+
+interface DeviceStoragePlugin {
+  checkAccess(): Promise<{ granted: boolean }>;
+  requestAccess(): Promise<{ granted: boolean }>;
+  scan(options: { limit: number }): Promise<NativeScan>;
+}
+
+export const DeviceStorage = registerPlugin<DeviceStoragePlugin>("DeviceStorage");
+
+export const isNativeAndroid = Capacitor.getPlatform() === "android";
+
+/** رابط يقرأ به الـ WebView ملفًا من الهاتف (مع ترميز # و ? في الأسماء). */
+export const nativeUrl = (absolutePath: string) =>
+  Capacitor.convertFileSrc(
+    "file://" + absolutePath.split("/").map(encodeURIComponent).join("/"),
+  );
+
+// آخر فحص يبقى في الذاكرة حتى لا يُعاد عند كل تنقل بين التبويبات
+let lastScan: NativeScan | null = null;
+
+export async function scanPhone(limit: number, fresh = false): Promise<NativeScan> {
+  if (fresh || !lastScan) lastScan = await DeviceStorage.scan({ limit });
+  return lastScan;
+}
