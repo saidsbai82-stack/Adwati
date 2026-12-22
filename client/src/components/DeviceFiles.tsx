@@ -82,11 +82,13 @@ import {
   type FsFileHandle,
 } from "../lib/device";
 import {
+  cachedScanVersion,
   DeviceStorage,
-  forgetScan,
+  hasCachedScan,
   isNativeAndroid,
   nativeUrl,
   scanPhone,
+  updateLastScan,
   type NativeScan,
 } from "../lib/native";
 import { listLibrary, listTrash, saveToLibrary } from "../lib/store";
@@ -274,12 +276,17 @@ function buildIndex(
  * آخر فهرس مبني من فحص الهاتف: عند الرجوع إلى الشاشة يعيد scanPhone
  * نفس الفحص من الذاكرة، فنعيد نفس الفهرس دون إعادة بنائه من الصفر.
  */
-let cachedNativeIndex: { scan: NativeScan; index: Index } | null = null;
+let cachedNativeIndex: { scan: NativeScan; index: Index; version: number } | null = null;
 
 /** فحص تخزين الهاتف كله عبر الإضافة الأصلية. */
 async function scanNative(fresh: boolean): Promise<Index> {
   const scan = await scanPhone(MAX_FILES, fresh);
-  if (cachedNativeIndex && cachedNativeIndex.scan === scan) return cachedNativeIndex.index;
+  if (
+    cachedNativeIndex &&
+    cachedNativeIndex.scan === scan &&
+    cachedNativeIndex.version === cachedScanVersion()
+  )
+    return cachedNativeIndex.index;
   const files: IndexedFile[] = scan.files.map((f) => {
     const slash = f.path.lastIndexOf("/");
     return {
@@ -293,7 +300,7 @@ async function scanNative(fresh: boolean): Promise<Index> {
     };
   });
   const built = buildIndex("الهاتف", files, scan.truncated, scan.folders);
-  cachedNativeIndex = { scan, index: built };
+  cachedNativeIndex = { scan, index: built, version: cachedScanVersion() };
   return built;
 }
 
@@ -814,7 +821,8 @@ export function DeviceFiles({
 
   const loadPhone = useCallback(
     async (fresh: boolean) => {
-      setScanning(true);
+      // الفحص المحفوظ يُعرض فورًا بلا مؤشر انتظار؛ المؤشر للفحص الحقيقي فقط
+      if (fresh || !hasCachedScan()) setScanning(true);
       setError("");
       try {
         adopt(await scanNative(fresh));
@@ -827,7 +835,7 @@ export function DeviceFiles({
     [adopt],
   );
 
-  const grantAndScan = async (fresh = true) => {
+  const grantAndScan = async (fresh = false) => {
     setAskAccess(false);
     setGrantSheet(null);
     setNewSheet(false);
@@ -993,7 +1001,7 @@ export function DeviceFiles({
 
   const refresh = () => {
     setMenu("none");
-    if (isNativeAndroid) void grantAndScan();
+    if (isNativeAndroid) void grantAndScan(true);
     else if (grantedDir.current) void openDirectory(grantedDir.current);
     else actions.notify("اختر مجلدًا أولًا ليتحدّث العرض");
   };
@@ -1374,12 +1382,116 @@ export function DeviceFiles({
     return "تعذّرت العملية على الهاتف";
   };
 
-  const afterNativeChange = async (message: string) => {
-    forgetScan();
+  /**
+   * تحديث محلي فوري بعد عملية ناجحة على الهاتف: تُعدَّل القائمة
+   * والعدّادات والإحصائيات في مكانها دون أي إعادة فحص ودون مؤشر
+   * «جارٍ فحص…». الفحص الكامل يبقى لزر «تحديث» اليدوي فقط.
+   */
+  const applyLocalChange = (
+    mutate: (files: IndexedFile[], folders: Set<string>) => IndexedFile[] | void,
+  ) => {
+    const cur = indexRef.current;
+    if (!cur) return;
+    const folders = new Set<string>();
+    const walk = (node: FolderNode) => {
+      for (const child of node.children) {
+        folders.add(child.path);
+        walk(child);
+      }
+    };
+    walk(cur.root);
+    let files = [...cur.files];
+    const out = mutate(files, folders);
+    if (out) files = out;
+    const next = buildIndex(cur.rootName, files, cur.truncated, [...folders], cur.roots);
+    indexRef.current = next;
+    setIndex(next);
+    if (isNativeAndroid) {
+      updateLastScan((scan) => {
+        scan.files = files
+          .filter((f) => f.nativePath)
+          .map((f) => ({ path: f.id, size: f.size, modified: f.modified }));
+        scan.folders = [...folders];
+      });
+      if (cachedNativeIndex)
+        cachedNativeIndex = { ...cachedNativeIndex, index: next, version: cachedScanVersion() };
+    }
+    if (view.kind === "folder" && view.path && !folderAt(next.root, view.path)) {
+      setView({ kind: "home" });
+    }
+    onSaved();
+  };
+
+  const relOf = (absPath: string): string => {
+    const root = nativeRoot();
+    return root && absPath.startsWith(`${root}/`) ? absPath.slice(root.length + 1) : absPath;
+  };
+
+  /** إزالة عناصر (ملفات/مجلدات بمساراتها المطلقة) من العرض محليًا */
+  const removeLocalPaths = (absPaths: string[]) => {
+    const rels = absPaths.map(relOf);
+    const under = (path: string) =>
+      rels.some((rel) => path === rel || path.startsWith(`${rel}/`));
+    applyLocalChange((files, folders) => {
+      for (const folder of [...folders]) if (under(folder)) folders.delete(folder);
+      return files.filter((f) => !under(f.id));
+    });
+  };
+
+  /** نقل/نسخ عناصر إلى مجلد وجهة (مسار نسبي) في العرض محليًا */
+  const moveLocalPaths = (absPaths: string[], destRel: string, copy: boolean) => {
+    const root = nativeRoot();
+    applyLocalChange((files, folders) => {
+      let next = copy ? [...files] : files;
+      for (const abs of absPaths) {
+        const oldRel = relOf(abs);
+        const name = oldRel.split("/").pop() ?? oldRel;
+        const newRel = destRel ? `${destRel}/${name}` : name;
+        if (newRel === oldRel) continue;
+        const isFolder = folders.has(oldRel);
+        if (isFolder) {
+          const movedFolders = [...folders].filter(
+            (f) => f === oldRel || f.startsWith(`${oldRel}/`),
+          );
+          if (!copy) for (const f of movedFolders) folders.delete(f);
+          for (const f of movedFolders)
+            folders.add(newRel + f.slice(oldRel.length));
+          if (destRel) folders.add(destRel);
+          const affected = next.filter(
+            (f) => f.dir === oldRel || f.dir.startsWith(`${oldRel}/`),
+          );
+          const remapped = affected.map((f) => {
+            const dir = newRel + f.dir.slice(oldRel.length);
+            const id = `${dir}/${f.name}`;
+            return { ...f, dir, id, nativePath: `${root}/${id}` };
+          });
+          next = copy
+            ? [...next, ...remapped]
+            : [...next.filter((f) => !affected.includes(f)), ...remapped];
+        } else {
+          const file = next.find((f) => f.id === oldRel);
+          if (!file) continue;
+          const moved = {
+            ...file,
+            dir: destRel,
+            id: newRel,
+            nativePath: `${root}/${newRel}`,
+            modified: copy ? Date.now() : file.modified,
+          };
+          next = copy
+            ? [...next, moved]
+            : next.map((f) => (f.id === oldRel ? moved : f));
+          if (destRel) folders.add(destRel);
+        }
+      }
+      return next;
+    });
+  };
+
+  const afterNativeChange = (message: string) => {
     setNativeOp(null);
     clearSelection();
     actions.notify(message);
-    await loadPhone(true);
   };
 
   const runNativeOp = async () => {
@@ -1388,24 +1500,62 @@ export function DeviceFiles({
     try {
       if (nativeOp.kind === "delete") {
         await DeviceStorage.delete({ path: nativeOp.path });
-        await afterNativeChange(
+        removeLocalPaths([nativeOp.path]);
+        afterNativeChange(
           nativeOp.isFolder ? "حُذف المجلد من الهاتف" : "حُذف الملف من الهاتف",
         );
       } else if (nativeOp.kind === "rename") {
-        await DeviceStorage.rename({ path: nativeOp.path, name: nativeName.trim() });
-        await afterNativeChange("أُعيدت تسمية العنصر");
+        const newName = nativeName.trim();
+        await DeviceStorage.rename({ path: nativeOp.path, name: newName });
+        const oldRel = relOf(nativeOp.path);
+        const parentRel = oldRel.includes("/")
+          ? oldRel.slice(0, oldRel.lastIndexOf("/"))
+          : "";
+        // إعادة التسمية = نقل محلي إلى نفس المجلد بالاسم الجديد:
+        // نحرّك العنصر مؤقتًا عبر moveLocalPaths بعد تعديل اسمه في القائمة
+        applyLocalChange((files, folders) => {
+          const root = nativeRoot();
+          const newRel = parentRel ? `${parentRel}/${newName}` : newName;
+          if (nativeOp.isFolder) {
+            for (const f of [...folders]) {
+              if (f === oldRel || f.startsWith(`${oldRel}/`)) {
+                folders.delete(f);
+                folders.add(newRel + f.slice(oldRel.length));
+              }
+            }
+            return files.map((f) => {
+              if (f.dir !== oldRel && !f.dir.startsWith(`${oldRel}/`)) return f;
+              const dir = newRel + f.dir.slice(oldRel.length);
+              const id = `${dir}/${f.name}`;
+              return { ...f, dir, id, nativePath: `${root}/${id}` };
+            });
+          }
+          return files.map((f) =>
+            f.id === oldRel
+              ? { ...f, name: newName, id: newRel, nativePath: `${root}/${newRel}` }
+              : f,
+          );
+        });
+        afterNativeChange("أُعيدت تسمية العنصر");
       } else if (nativeOp.kind === "move" || nativeOp.kind === "copy") {
         const destDir = folderNativePath(nativeDest);
         if (nativeOp.kind === "move") {
           await DeviceStorage.move({ path: nativeOp.path, destDir });
-          await afterNativeChange("نُقل العنصر");
+          moveLocalPaths([nativeOp.path], nativeDest, false);
+          afterNativeChange("نُقل العنصر");
         } else {
           await DeviceStorage.copy({ path: nativeOp.path, destDir });
-          await afterNativeChange("نُسخ العنصر");
+          moveLocalPaths([nativeOp.path], nativeDest, true);
+          afterNativeChange("نُسخ العنصر");
         }
       } else if (nativeOp.kind === "createFolder") {
-        await DeviceStorage.createFolder({ parent: nativeOp.path, name: nativeName.trim() });
-        await afterNativeChange("أُنشئ المجلد");
+        const folderName = nativeName.trim();
+        await DeviceStorage.createFolder({ parent: nativeOp.path, name: folderName });
+        const parentRel = relOf(nativeOp.path);
+        applyLocalChange((_files, folders) => {
+          folders.add(parentRel ? `${parentRel}/${folderName}` : folderName);
+        });
+        afterNativeChange("أُنشئ المجلد");
       }
     } catch (e) {
       actions.notify(nativeError(e));
@@ -1622,10 +1772,11 @@ export function DeviceFiles({
         bulkOp === "delete" ? "حُذف" : bulkOp === "move" ? "نُقل" : "نُسخ";
       setBulkOp(null);
       if (result.succeeded > 0) {
-        forgetScan();
+        const donePaths = result.results.filter((r) => r.ok).map((r) => r.path);
+        if (bulkOp === "delete") removeLocalPaths(donePaths);
+        else moveLocalPaths(donePaths, nativeDest, bulkOp === "copy");
         clearSelection();
         actions.notify(bulkSummary(verb, result));
-        await loadPhone(true);
       } else {
         actions.notify("تعذّرت العملية على كل العناصر المحددة");
       }
@@ -1693,14 +1844,14 @@ export function DeviceFiles({
         const freed = result.results
           .filter((r) => r.ok)
           .reduce((sum, r) => sum + (sizeByPath.get(r.path) ?? 0), 0);
-        forgetScan();
+        // تحديث محلي فوري: تختفي المحذوفة وتتحدث الإحصائيات والمكررة
+        // دون إعادة فحص الهاتف ودون انتظار.
+        removeLocalPaths(result.results.filter((r) => r.ok).map((r) => r.path));
         actions.notify(
           result.failed > 0
             ? `حُذف ${result.succeeded} ملف وتحررت ${formatBytesAr(freed)}، وتعذّر ${result.failed}`
             : `حُذف ${result.succeeded} ملف وتحررت ${formatBytesAr(freed)}`,
         );
-        // إعادة فحص: تتحدث القوائم والإحصائيات ومجموعات المكررة
-        await loadPhone(true);
       } else {
         actions.notify("تعذّر حذف الملفات المكررة المحددة");
       }
@@ -1718,6 +1869,71 @@ export function DeviceFiles({
       for (const f of subtreeFiles(path)) byId.set(f.id, f);
     }
     void saveEntries([...byId.values()]);
+  };
+
+  // ------------------------------------------ الضغط وفك الضغط
+  /** فتح أداة الضغط بالعناصر المختارة (ملفات ومجلدات ببنيتها) */
+  const compressEntries = async (entries: { entry: IndexedFile; name: string }[]) => {
+    if (!entries.length) {
+      actions.notify("لا ملفات للضغط");
+      return;
+    }
+    setRowMenu(null);
+    clearSelection();
+    if (entries.every(({ entry }) => entry.nativePath)) {
+      // ملفات الهاتف تمر بمساراتها دون نسخها في الذاكرة الآن؛
+      // أداة الضغط تقرؤها عند التنفيذ فقط.
+      actions.openTool(
+        "zip-create",
+        entries.map(({ entry, name }) => ({
+          name,
+          blob: new Blob([]),
+          nativePath: entry.nativePath,
+          size: entry.size,
+        })),
+      );
+      return;
+    }
+    setSaving(true);
+    try {
+      const preset = [];
+      for (const { entry, name } of entries) {
+        try {
+          preset.push({ name, blob: await fileOf(entry) });
+        } catch {
+          /* يُتخطى غير القابل للقراءة */
+        }
+      }
+      if (preset.length) actions.openTool("zip-create", preset);
+      else actions.notify("تعذّرت قراءة الملفات المحددة");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const compressSelected = () => {
+    const byId = new Map<string, { entry: IndexedFile; name: string }>();
+    for (const f of selectedFiles()) byId.set(f.id, { entry: f, name: f.id });
+    for (const path of selectedFolderPaths()) {
+      for (const f of subtreeFiles(path)) byId.set(f.id, { entry: f, name: f.id });
+    }
+    void compressEntries([...byId.values()]);
+  };
+
+  /** فك ضغط أرشيف داخل التطبيق (ZIP) أو توجيه RAR بصراحة في الأداة */
+  const extractEntry = async (entry: IndexedFile) => {
+    setRowMenu(null);
+    if (entry.nativePath) {
+      actions.openTool("zip-extract", [
+        { name: entry.name, blob: new Blob([]), nativePath: entry.nativePath, size: entry.size },
+      ]);
+      return;
+    }
+    try {
+      actions.openTool("zip-extract", [{ name: entry.name, blob: await fileOf(entry) }]);
+    } catch {
+      actions.notify("تعذّرت قراءة هذا الملف");
+    }
   };
 
   // ------------------------------------------------------------- صفوف القائمة
@@ -1797,6 +2013,24 @@ export function DeviceFiles({
             <button type="button" className={menuItemClass} onClick={() => openEntry(entry)}>
               <Eye size={18} className="text-[var(--accent)]" />
               فتح
+            </button>
+            {["zip", "rar", "7z"].includes(extOf(entry.name)) && (
+              <button
+                type="button"
+                className={menuItemClass}
+                onClick={() => void extractEntry(entry)}
+              >
+                <FileArchive size={18} className="text-[#c026d3]" />
+                فك الضغط
+              </button>
+            )}
+            <button
+              type="button"
+              className={menuItemClass}
+              onClick={() => void compressEntries([{ entry, name: entry.name }])}
+            >
+              <FileArchive size={18} className="text-[#c026d3]" />
+              ضغط الملف
             </button>
             <button
               type="button"
@@ -1957,6 +2191,19 @@ export function DeviceFiles({
             <button type="button" className={menuItemClass} onClick={() => openFolder(folder.path)}>
               <FolderOpen size={18} className="text-[var(--accent)]" />
               فتح المجلد
+            </button>
+            <button
+              type="button"
+              className={menuItemClass}
+              disabled={folder.fileCount === 0}
+              onClick={() =>
+                void compressEntries(
+                  subtreeFiles(folder.path).map((entry) => ({ entry, name: entry.id })),
+                )
+              }
+            >
+              <FileArchive size={18} className="text-[#c026d3]" />
+              ضغط المجلد
             </button>
             <button
               type="button"
@@ -3651,7 +3898,7 @@ export function DeviceFiles({
               فعّل الإذن ثم ارجع إلى التطبيق. الملفات تبقى على هاتفك ولا تُرفع.
             </p>
             <div className="mt-4 flex flex-col gap-2.5 pb-5">
-              <PrimaryButton onClick={() => void grantAndScan()} ariaLabel="السماح بالوصول">
+              <PrimaryButton onClick={() => void grantAndScan(true)} ariaLabel="السماح بالوصول">
                 <FolderOpen size={20} />
                 السماح بالوصول
               </PrimaryButton>
@@ -3777,7 +4024,7 @@ export function DeviceFiles({
               <X size={17} />
             </button>
           </div>
-          <div className="grid grid-cols-5 gap-1.5">
+          <div className="grid grid-cols-6 gap-1.5">
             <button
               type="button"
               disabled={selected.size === 0 || saving}
@@ -3795,6 +4042,15 @@ export function DeviceFiles({
             >
               <Share2 size={19} aria-hidden />
               مشاركة
+            </button>
+            <button
+              type="button"
+              disabled={selected.size === 0 || saving}
+              onClick={compressSelected}
+              className="flex flex-col items-center gap-1 rounded-[12px] bg-white/10 px-1 py-2.5 text-[12px] font-extrabold text-white transition active:scale-95 disabled:opacity-40 dark:bg-[#241d3f]/5 dark:text-[#241d3f]"
+            >
+              <FileArchive size={19} aria-hidden />
+              ضغط
             </button>
             <button
               type="button"

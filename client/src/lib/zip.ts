@@ -58,7 +58,20 @@ export interface ZipEntryInput {
   data: Uint8Array | string | Blob;
 }
 
-export async function createZip(entries: ZipEntryInput[], mimeType = "application/zip"): Promise<Blob> {
+/** تنقية اسم داخل الأرشيف: لا مسار مطلق ولا مقاطع .. (حماية zip-slip). */
+export function safeZipEntryName(name: string): string {
+  const parts = name
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((seg) => seg && seg !== "." && seg !== "..");
+  return parts.join("/") || "file";
+}
+
+export async function createZip(
+  entries: ZipEntryInput[],
+  mimeType = "application/zip",
+  options: { compress?: boolean } = {},
+): Promise<Blob> {
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -71,9 +84,10 @@ export async function createZip(entries: ZipEntryInput[], mimeType = "applicatio
         : entry.data instanceof Blob
           ? new Uint8Array(await entry.data.arrayBuffer())
           : entry.data;
-    const nameBytes = encoder.encode(entry.name);
+    const nameBytes = encoder.encode(safeZipEntryName(entry.name));
     const crc = crc32(raw);
-    const deflated = raw.length > 64 ? await deflateRaw(raw) : null;
+    const deflated =
+      options.compress === false || raw.length <= 64 ? null : await deflateRaw(raw);
     const method = deflated && deflated.length < raw.length ? 8 : 0;
     const payload = method === 8 && deflated ? deflated : raw;
 
@@ -129,8 +143,23 @@ export interface ZipFile {
   base64: () => Promise<string>;
 }
 
+export interface ZipEntryInfo {
+  name: string;
+  /** الحجم بعد فك الضغط */
+  size: number;
+  compressedSize: number;
+  method: number;
+  isDirectory: boolean;
+  encrypted: boolean;
+}
+
+interface StoredEntry extends ZipEntryInfo {
+  data: Uint8Array;
+}
+
 export class ZipArchive {
-  private entries = new Map<string, { method: number; data: Uint8Array }>();
+  private entries = new Map<string, StoredEntry>();
+  private list: StoredEntry[] = [];
 
   static async load(blob: Blob): Promise<ZipArchive> {
     const buf = new Uint8Array(await blob.arrayBuffer());
@@ -152,8 +181,10 @@ export class ZipArchive {
 
     for (let n = 0; n < count; n++) {
       if (view.getUint32(pos, true) !== 0x02014b50) break;
+      const flags = view.getUint16(pos + 8, true);
       const method = view.getUint16(pos + 10, true);
       const compressedSize = view.getUint32(pos + 20, true);
+      const size = view.getUint32(pos + 24, true);
       const nameLen = view.getUint16(pos + 28, true);
       const extraLen = view.getUint16(pos + 30, true);
       const commentLen = view.getUint16(pos + 32, true);
@@ -165,7 +196,17 @@ export class ZipArchive {
       const localExtraLen = view.getUint16(localOffset + 28, true);
       const dataStart = localOffset + 30 + localNameLen + localExtraLen;
       const data = buf.subarray(dataStart, dataStart + compressedSize);
-      archive.entries.set(name, { method, data: new Uint8Array(data) });
+      const stored: StoredEntry = {
+        name,
+        size,
+        compressedSize,
+        method,
+        isDirectory: name.endsWith("/"),
+        encrypted: (flags & 0x1) !== 0,
+        data: new Uint8Array(data),
+      };
+      archive.list.push(stored);
+      if (!archive.entries.has(name)) archive.entries.set(name, stored);
 
       pos += 46 + nameLen + extraLen + commentLen;
     }
@@ -173,13 +214,19 @@ export class ZipArchive {
   }
 
   names(): string[] {
-    return [...this.entries.keys()];
+    return this.list.map((e) => e.name);
+  }
+
+  /** قائمة محتويات الأرشيف مع الأحجام (لعرضها قبل الاستخراج). */
+  infos(): ZipEntryInfo[] {
+    return this.list.map(({ data: _data, ...info }) => info);
   }
 
   file(name: string): ZipFile | null {
     const entry = this.entries.get(name);
     if (!entry) return null;
     const bytes = async (): Promise<Uint8Array> => {
+      if (entry.encrypted) throw new Error("هذا الأرشيف محمي بكلمة مرور");
       if (entry.method === 0) return entry.data;
       if (entry.method === 8) return inflateRaw(entry.data);
       throw new Error("طريقة ضغط غير مدعومة في هذا الملف");

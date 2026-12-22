@@ -31,7 +31,7 @@ import {
   saveToLibrary,
   type StoredFile,
 } from "../lib/store";
-import { formatBytes, KIND_LABEL, relativeDate } from "../lib/util";
+import { extOf, formatBytes, KIND_LABEL, relativeDate } from "../lib/util";
 import { SaveResult } from "./SaveResult";
 import { StorageCard } from "./StorageCard";
 import { FileBadge, FileIcon, Spinner, type AppActions } from "./ui";
@@ -400,6 +400,18 @@ export function MyFiles({
               >
                 <Eye size={18} />
               </button>
+              {["zip", "rar", "7z"].includes(extOf(f.name)) && (
+                <button
+                  type="button"
+                  aria-label={`فك ضغط ${f.name}`}
+                  onClick={() =>
+                    actions.openTool("zip-extract", [{ name: f.name, blob: f.blob }])
+                  }
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#c026d3] transition active:scale-95"
+                >
+                  <FileArchive size={18} />
+                </button>
+              )}
               <button
                 type="button"
                 aria-label={`حفظ على الهاتف أو مشاركة خارجيًا: ${f.name}`}

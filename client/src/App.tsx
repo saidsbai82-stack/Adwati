@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Annotate } from "./components/Annotate";
+import { ArchiveTools } from "./components/ArchiveTools";
 import { Converter } from "./components/Converter";
 import { DeviceFiles } from "./components/DeviceFiles";
 import { Editor } from "./components/Editor";
@@ -237,6 +238,17 @@ export function App() {
           const tool = toolById(screen.toolId);
           if (!tool)
             return <Home actions={actions} recent={recent} />;
+          if (tool.id === "zip-create" || tool.id === "zip-extract") {
+            return (
+              <ArchiveTools
+                key={`${screen.toolId}-${screen.preset?.[0]?.name ?? ""}-${screen.preset?.length ?? 0}`}
+                tool={tool}
+                preset={screen.preset}
+                actions={actions}
+                onSaved={refreshCount}
+              />
+            );
+          }
           if (tool.id === "merge") {
             return (
               <MergeScreen

@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ChevronDown,
   Eye,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   FileType,
@@ -32,6 +33,7 @@ const SECTION_STYLE: Record<string, { icon: LucideIcon; from: string; to: string
   excel: { icon: FileSpreadsheet, from: "#22c55e", to: "#15803d" },
   ppt: { icon: Presentation, from: "#fb923c", to: "#ea580c" },
   text: { icon: Type, from: "#64748b", to: "#334155" },
+  archives: { icon: FileArchive, from: "#d946ef", to: "#a21caf" },
 };
 
 const fallbackStyle = { icon: FileText, from: "#7c3aed", to: "#6d28d9" };

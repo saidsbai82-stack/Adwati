@@ -55,17 +55,40 @@ export const nativeUrl = (absolutePath: string) =>
     "file://" + absolutePath.split("/").map(encodeURIComponent).join("/"),
   );
 
-// آخر فحص يبقى في الذاكرة حتى لا يُعاد عند كل تنقل بين التبويبات
+// آخر فحص يبقى في الذاكرة حتى لا يُعاد عند كل تنقل بين التبويبات.
+// العمليات (حذف/نقل/نسخ/إعادة تسمية/حفظ نتيجة…) تحدّثه محليًا فورًا
+// عبر updateLastScan بدل مسحه وإعادة فحص الهاتف كله وانتظار «جارٍ فحص…».
 let lastScan: NativeScan | null = null;
+let scanVersion = 0;
 
 export async function scanPhone(limit: number, fresh = false): Promise<NativeScan> {
-  if (fresh || !lastScan) lastScan = await DeviceStorage.scan({ limit });
+  if (fresh || !lastScan) {
+    lastScan = await DeviceStorage.scan({ limit });
+    scanVersion += 1;
+  }
   return lastScan;
 }
 
-/** نسيان آخر فحص بعد حذف/نقل/إنشاء حتى تُعاد قراءة الهاتف. */
+/** هل يوجد فحص محفوظ في الذاكرة؟ (لعرضه فورًا دون مؤشر انتظار) */
+export const hasCachedScan = () => lastScan !== null;
+
+/** رقم نسخة الفحص المحفوظ: يتغير مع كل تحديث محلي أو فحص جديد. */
+export const cachedScanVersion = () => scanVersion;
+
+/**
+ * تحديث الفحص المحفوظ محليًا بعد عملية ناجحة على الهاتف، دون أي
+ * إعادة فحص. إن لم يوجد فحص محفوظ لا يحدث شيء (أول دخول يفحص).
+ */
+export function updateLastScan(mutate: (scan: NativeScan) => void) {
+  if (!lastScan) return;
+  mutate(lastScan);
+  scanVersion += 1;
+}
+
+/** نسيان آخر فحص (يبقى للتوافق؛ العمليات تحدّث محليًا ولا تستعمله). */
 export function forgetScan() {
   lastScan = null;
+  scanVersion += 1;
 }
 
 // ------------------------------------------------------- حفظ/مشاركة النتائج
@@ -101,20 +124,40 @@ export async function saveBlobToPhone(
   name: string,
   folder: string,
 ): Promise<string | null> {
+  // اسم فيه مجلدات فرعية (نتائج فك الضغط): تُحفظ داخلها مع تنقية
+  // أي مقطع خطير (..) حتى لا يخرج الحفظ عن المجلد المختار.
+  const segments = name.split("/").filter((seg) => seg && seg !== "." && seg !== "..");
+  const baseName = segments.pop() ?? name;
+  const subFolder = segments.join("/");
   if (!isNativeAndroid) {
-    downloadBlob(blob, name);
+    downloadBlob(blob, baseName);
     return null;
   }
   let { granted } = await DeviceStorage.checkAccess();
   if (!granted) ({ granted } = await DeviceStorage.requestAccess());
   if (!granted) throw new Error("NO_ACCESS");
   const result = await DeviceStorage.writeFile({
-    folder,
-    name,
+    folder: subFolder ? `${folder.replace(/\/+$/, "")}/${subFolder}` : folder,
+    name: baseName,
     data: await blobToBase64(blob),
     mimeType: blob.type || undefined,
   });
-  forgetScan();
+  // تحديث محلي للفحص المحفوظ: الملف الجديد يظهر في «الملفات» فورًا
+  // دون إعادة فحص الهاتف كله.
+  updateLastScan((scan) => {
+    const prefix = `${scan.root}/`;
+    if (!result.path.startsWith(prefix)) return;
+    const rel = result.path.slice(prefix.length);
+    if (!scan.files.some((f) => f.path === rel)) {
+      scan.files.push({ path: rel, size: result.size, modified: Date.now() });
+    }
+    const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    const parts = dir ? dir.split("/") : [];
+    for (let i = 1; i <= parts.length; i++) {
+      const folderPath = parts.slice(0, i).join("/");
+      if (!scan.folders.includes(folderPath)) scan.folders.push(folderPath);
+    }
+  });
   return result.path;
 }
 

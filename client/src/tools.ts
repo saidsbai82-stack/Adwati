@@ -28,6 +28,8 @@ const B = {
   file: { label: "FILE", bg: "#475569" },
   view: { label: "VIEW", bg: "#475569" },
   files: { label: "FILES", bg: "#8b3fbf" },
+  zip: { label: "ZIP", bg: "#c026d3" },
+  rar: { label: "RAR", bg: "#9333ea" },
 };
 
 export const GROUPS: { id: string; ar: string; fr: string }[] = [
@@ -40,6 +42,7 @@ export const GROUPS: { id: string; ar: string; fr: string }[] = [
   { id: "excel", ar: "Excel", fr: "Excel" },
   { id: "ppt", ar: "PowerPoint", fr: "PowerPoint" },
   { id: "text", ar: "النص", fr: "Texte" },
+  { id: "archives", ar: "الملفات المضغوطة", fr: "Archives" },
 ];
 
 const IMG_ACCEPT = "image/*,.heic,.heif";
@@ -310,6 +313,29 @@ export const TOOLS: ToolDef[] = [
     accept: ".txt,.md,text/plain",
     multiple: false,
   },
+  {
+    id: "zip-create",
+    ar: "تجميع الملفات وضغطها",
+    fr: "Regrouper et compresser",
+    desc: "اجمع عدة ملفات من الجهاز أو «ملفاتي» واضغطها في ملف ZIP واحد.",
+    from: B.files,
+    to: B.zip,
+    group: "archives",
+    accept: "*/*",
+    multiple: true,
+  },
+  {
+    id: "zip-extract",
+    ar: "فك ضغط الملفات",
+    fr: "Décompresser",
+    desc: "اعرض محتويات ZIP واختر ما تستخرجه. RAR يُفتح بتطبيق آخر.",
+    from: B.zip,
+    to: B.files,
+    group: "archives",
+    accept: ".zip,.rar,.7z,application/zip",
+    multiple: false,
+  },
+
 ];
 
 export const toolById = (id: string) => TOOLS.find((t) => t.id === id);
