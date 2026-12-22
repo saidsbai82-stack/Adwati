@@ -1,6 +1,7 @@
 package com.learnwithbrotes.adawati;
 
 import android.Manifest;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -26,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Locale;
 
 /** File-manager access to the phone's shared storage once the user granted it. */
@@ -139,7 +141,10 @@ public class DeviceStoragePlugin extends Plugin {
     // ------------------------------------------------------------ file ops
 
     private File checked(PluginCall call, String key) throws IOException {
-        String path = call.getString(key);
+        return checkedPath(call.getString(key));
+    }
+
+    private File checkedPath(String path) throws IOException {
         if (path == null || path.isEmpty()) throw new IOException("MISSING_PATH");
         File root = Environment.getExternalStorageDirectory().getCanonicalFile();
         File file = new File(path).getCanonicalFile();
@@ -259,46 +264,44 @@ public class DeviceStoragePlugin extends Plugin {
         to.setLastModified(from.lastModified());
     }
 
+    /** One move/copy; returns an error code, or null on success. */
+    private String transferOne(File from, File destDir, boolean move) {
+        try {
+            if (!from.exists()) return "NOT_FOUND";
+            if (!destDir.isDirectory()) return "DEST_NOT_FOLDER";
+            File target = new File(destDir, from.getName());
+            String fromPath = from.getAbsolutePath();
+            String targetPath = target.getCanonicalPath();
+            if (targetPath.equals(fromPath)
+                    || (from.isDirectory()
+                        && targetPath.startsWith(fromPath + File.separator))) {
+                return "SAME_PLACE";
+            }
+            if (target.exists()) return "ALREADY_EXISTS";
+            if (move && from.renameTo(target)) return null;
+            copyRecursive(from, target);
+            if (move && !deleteRecursive(from)) return "MOVE_DELETE_FAILED";
+            return null;
+        } catch (IOException e) {
+            return e.getMessage() != null ? e.getMessage() : (move ? "MOVE_FAILED" : "COPY_FAILED");
+        } catch (Exception e) {
+            return move ? "MOVE_FAILED" : "COPY_FAILED";
+        }
+    }
+
     private void transfer(PluginCall call, boolean move) {
         new Thread(() -> {
             try {
                 requireAccess(call);
                 File from = checked(call, "path");
                 File destDir = checked(call, "destDir");
-                if (!from.exists()) {
-                    call.reject("NOT_FOUND");
-                    return;
-                }
-                if (!destDir.isDirectory()) {
-                    call.reject("DEST_NOT_FOLDER");
-                    return;
-                }
-                File target = new File(destDir, from.getName());
-                String fromPath = from.getAbsolutePath();
-                String targetPath = target.getCanonicalPath();
-                if (targetPath.equals(fromPath)
-                        || (from.isDirectory()
-                            && targetPath.startsWith(fromPath + File.separator))) {
-                    call.reject("SAME_PLACE");
-                    return;
-                }
-                if (target.exists()) {
-                    call.reject("ALREADY_EXISTS");
-                    return;
-                }
-                if (move && from.renameTo(target)) {
-                    JSObject result = new JSObject();
-                    result.put("path", target.getAbsolutePath());
-                    call.resolve(result);
-                    return;
-                }
-                copyRecursive(from, target);
-                if (move && !deleteRecursive(from)) {
-                    call.reject("MOVE_DELETE_FAILED");
+                String error = transferOne(from, destDir, move);
+                if (error != null) {
+                    call.reject(error);
                     return;
                 }
                 JSObject result = new JSObject();
-                result.put("path", target.getAbsolutePath());
+                result.put("path", new File(destDir, from.getName()).getAbsolutePath());
                 call.resolve(result);
             } catch (IOException e) {
                 call.reject(e.getMessage());
@@ -410,6 +413,154 @@ public class DeviceStoragePlugin extends Plugin {
             call.reject(e.getMessage());
         } catch (Exception e) {
             call.reject("OPEN_FAILED", e);
+        }
+    }
+
+    // ------------------------------------------------------- batch file ops
+
+    private ArrayList<String> pathsOf(PluginCall call) {
+        ArrayList<String> paths = new ArrayList<>();
+        JSArray array = call.getArray("paths");
+        if (array != null) {
+            for (int i = 0; i < array.length(); i++) {
+                String path = array.optString(i, "");
+                if (!path.isEmpty() && !paths.contains(path)) paths.add(path);
+            }
+        }
+        return paths;
+    }
+
+    private JSObject batchResult(JSArray results, int succeeded, int failed) {
+        JSObject result = new JSObject();
+        result.put("results", results);
+        result.put("succeeded", succeeded);
+        result.put("failed", failed);
+        return result;
+    }
+
+    private void putResult(JSArray results, String path, String error) {
+        JSObject item = new JSObject();
+        item.put("path", path);
+        item.put("ok", error == null);
+        if (error != null) item.put("error", error);
+        results.put(item);
+    }
+
+    /** Delete many files/folders; one failure never stops the rest. */
+    @PluginMethod
+    public void deleteMany(PluginCall call) {
+        new Thread(() -> {
+            try {
+                requireAccess(call);
+                JSArray results = new JSArray();
+                int succeeded = 0;
+                int failed = 0;
+                for (String path : pathsOf(call)) {
+                    String error = null;
+                    try {
+                        File file = checkedPath(path);
+                        if (!file.exists()) error = "NOT_FOUND";
+                        else if (!deleteRecursive(file)) error = "DELETE_FAILED";
+                    } catch (IOException e) {
+                        error = e.getMessage();
+                    }
+                    if (error == null) succeeded++; else failed++;
+                    putResult(results, path, error);
+                }
+                call.resolve(batchResult(results, succeeded, failed));
+            } catch (IOException e) {
+                call.reject(e.getMessage());
+            } catch (Exception e) {
+                call.reject("DELETE_FAILED", e);
+            }
+        }).start();
+    }
+
+    private void transferMany(PluginCall call, boolean move) {
+        new Thread(() -> {
+            try {
+                requireAccess(call);
+                File destDir = checked(call, "destDir");
+                JSArray results = new JSArray();
+                int succeeded = 0;
+                int failed = 0;
+                for (String path : pathsOf(call)) {
+                    String error;
+                    try {
+                        error = transferOne(checkedPath(path), destDir, move);
+                    } catch (IOException e) {
+                        error = e.getMessage();
+                    }
+                    if (error == null) succeeded++; else failed++;
+                    putResult(results, path, error);
+                }
+                call.resolve(batchResult(results, succeeded, failed));
+            } catch (IOException e) {
+                call.reject(e.getMessage());
+            } catch (Exception e) {
+                call.reject(move ? "MOVE_FAILED" : "COPY_FAILED", e);
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void moveMany(PluginCall call) {
+        transferMany(call, true);
+    }
+
+    @PluginMethod
+    public void copyMany(PluginCall call) {
+        transferMany(call, false);
+    }
+
+    /** Share many files at once; folders cannot be shared and count as failed. */
+    @PluginMethod
+    public void shareMany(PluginCall call) {
+        try {
+            requireAccess(call);
+            JSArray results = new JSArray();
+            ArrayList<Uri> uris = new ArrayList<>();
+            String commonMime = null;
+            int failed = 0;
+            for (String path : pathsOf(call)) {
+                String error = null;
+                try {
+                    File file = checkedPath(path);
+                    if (!file.isFile()) {
+                        error = "NOT_A_FILE";
+                    } else {
+                        uris.add(uriFor(file));
+                        String mime = mimeOf(file);
+                        if (commonMime == null) commonMime = mime;
+                        else if (!commonMime.equals(mime)) commonMime = "*/*";
+                    }
+                } catch (IOException e) {
+                    error = e.getMessage();
+                }
+                if (error != null) failed++;
+                putResult(results, path, error);
+            }
+            if (uris.isEmpty()) {
+                call.resolve(batchResult(results, 0, failed));
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            intent.setType(commonMime != null ? commonMime : "*/*");
+            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            ClipData clip = ClipData.newUri(getContext().getContentResolver(), "files", uris.get(0));
+            for (int i = 1; i < uris.size(); i++) {
+                clip.addItem(new ClipData.Item(uris.get(i)));
+            }
+            intent.setClipData(clip);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(intent, null);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            call.resolve(batchResult(results, uris.size(), failed));
+        } catch (IOException e) {
+            call.reject(e.getMessage());
+        } catch (Exception e) {
+            call.reject("SHARE_FAILED", e);
         }
     }
 }

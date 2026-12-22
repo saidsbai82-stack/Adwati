@@ -9,6 +9,13 @@ export interface NativeScan {
   truncated: boolean;
 }
 
+/** نتيجة عملية جماعية: نجاح/فشل كل عنصر على حدة */
+export interface NativeBatchResult {
+  results: { path: string; ok: boolean; error?: string }[];
+  succeeded: number;
+  failed: number;
+}
+
 interface DeviceStoragePlugin {
   checkAccess(): Promise<{ granted: boolean }>;
   requestAccess(): Promise<{ granted: boolean }>;
@@ -19,6 +26,10 @@ interface DeviceStoragePlugin {
   copy(options: { path: string; destDir: string }): Promise<{ path: string }>;
   createFolder(options: { parent: string; name: string }): Promise<{ path: string }>;
   share(options: { path: string }): Promise<void>;
+  deleteMany(options: { paths: string[] }): Promise<NativeBatchResult>;
+  moveMany(options: { paths: string[]; destDir: string }): Promise<NativeBatchResult>;
+  copyMany(options: { paths: string[]; destDir: string }): Promise<NativeBatchResult>;
+  shareMany(options: { paths: string[] }): Promise<NativeBatchResult>;
   openWith(options: { path: string }): Promise<void>;
 }
 

@@ -41,6 +41,7 @@ import {
   History,
   Image as ImageIcon,
   Instagram,
+  ListChecks,
   ListFilter,
   MoreVertical,
   Plus,
@@ -688,7 +689,13 @@ export function DeviceFiles({
   const [menu, setMenu] = useState<"none" | "sort" | "more" | "browseSort">("none");
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [showExtra, setShowExtra] = useState(false);
+  /** مفاتيح العناصر المحددة: "file:<id>" أو "folder:<path>" */
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selectMode, setSelectMode] = useState(false);
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    setSelectMode(false);
+  }, []);
   const [saving, setSaving] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(() => loadFavorites());
   const [remembered, setRemembered] = useState<FsDirHandle | null>(null);
@@ -724,7 +731,7 @@ export function DeviceFiles({
       indexRef.current = next;
       setIndex(next);
       setMetaOnly(fromMeta);
-      setSelected(new Set());
+      clearSelection();
       setQuery("");
       setSearchOpen(false);
       setGrantSheet(null);
@@ -787,7 +794,7 @@ export function DeviceFiles({
       }
       setView({ kind: "home" });
     },
-    [actions, onSaved],
+    [actions, onSaved, clearSelection],
   );
 
   /** نافذة طلب الإذن داخل تطبيق أندرويد */
@@ -805,6 +812,11 @@ export function DeviceFiles({
   const [nativeName, setNativeName] = useState("");
   const [nativeDest, setNativeDest] = useState("");
   const [nativeBusy, setNativeBusy] = useState(false);
+  /** عملية جماعية على العناصر المحددة (حذف/نقل/نسخ) */
+  const [bulkOp, setBulkOp] = useState<"delete" | "move" | "copy" | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressedAt = useRef(0);
 
   const loadPhone = useCallback(
     async (fresh: boolean) => {
@@ -992,7 +1004,7 @@ export function DeviceFiles({
 
   const goHomeView = useCallback(() => {
     pendingCategory.current = null;
-    setSelected(new Set());
+    clearSelection();
     setRowMenu(null);
     setFilter("all");
     setView({ kind: "home" });
@@ -1007,14 +1019,14 @@ export function DeviceFiles({
       setGrantSheet(id);
       return;
     }
-    setSelected(new Set());
+    clearSelection();
     setRowMenu(null);
     setFilter("all");
     setView({ kind: "category", id });
   };
 
   const openFolder = (path: string) => {
-    setSelected(new Set());
+    clearSelection();
     setRowMenu(null);
     setFilter("all");
     setView(path ? { kind: "folder", path } : { kind: "home" });
@@ -1234,6 +1246,10 @@ export function DeviceFiles({
 
   const goBack = () => {
     setRowMenu(null);
+    if (selectMode) {
+      clearSelection();
+      return;
+    }
     if (searching || searchOpen) {
       setQuery("");
       setSearchOpen(false);
@@ -1241,7 +1257,7 @@ export function DeviceFiles({
     }
     if (view.kind === "folder" && view.path.includes("/")) {
       setView({ kind: "folder", path: view.path.slice(0, view.path.lastIndexOf("/")) });
-      setSelected(new Set());
+      clearSelection();
       setFilter("all");
       return;
     }
@@ -1252,13 +1268,15 @@ export function DeviceFiles({
     actions.goBack();
   };
 
-  const toggleSelected = (id: string) =>
+  const toggleSelected = (key: string) => {
+    setSelectMode(true);
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
+  };
 
   const saveEntries = async (list: IndexedFile[]) => {
     if (!list.length || saving) return;
@@ -1273,7 +1291,7 @@ export function DeviceFiles({
       }
     }
     setSaving(false);
-    setSelected(new Set());
+    clearSelection();
     if (saved) {
       onSaved();
       actions.notify(saved === 1 ? "حُفظ الملف في «ملفاتي»" : `حُفظ ${saved} ملف في «ملفاتي»`);
@@ -1336,7 +1354,7 @@ export function DeviceFiles({
   const afterNativeChange = async (message: string) => {
     forgetScan();
     setNativeOp(null);
-    setSelected(new Set());
+    clearSelection();
     actions.notify(message);
     await loadPhone(true);
   };
@@ -1412,6 +1430,200 @@ export function DeviceFiles({
     return index.files.filter((f) => f.dir === path || f.dir.startsWith(`${path}/`));
   };
 
+  // ------------------------------------------ التحديد المتعدد والعمليات الجماعية
+  const fileKey = (f: IndexedFile) => `file:${f.id}`;
+  const folderKey = (path: string) => `folder:${path}`;
+
+  const selectedFiles = (): IndexedFile[] =>
+    index ? index.files.filter((f) => selected.has(fileKey(f))) : [];
+
+  const selectedFolderPaths = (): string[] =>
+    [...selected]
+      .filter((k) => k.startsWith("folder:"))
+      .map((k) => k.slice("folder:".length));
+
+  /** مسارات الهاتف للعناصر المحددة، دون عناصر داخل مجلد محدد أصلًا */
+  const selectedNativePaths = (): string[] => {
+    const paths = [
+      ...selectedFiles()
+        .map((f) => f.nativePath)
+        .filter((v): v is string => Boolean(v)),
+      ...selectedFolderPaths().map((path) => folderNativePath(path)),
+    ].sort((a, b) => a.length - b.length);
+    const kept: string[] = [];
+    for (const path of paths) {
+      if (!kept.some((k) => path === k || path.startsWith(`${k}/`))) kept.push(path);
+    }
+    return kept;
+  };
+
+  const enterSelect = (key: string) => {
+    setRowMenu(null);
+    setSelectMode(true);
+    setSelected((prev) => new Set(prev).add(key));
+  };
+
+  /** ضغط مطوّل على صف يدخل وضع التحديد ويحدد العنصر */
+  const longPressProps = (key: string) => ({
+    onPointerDown: () => {
+      if (selectMode) return;
+      longPressTimer.current = window.setTimeout(() => {
+        longPressedAt.current = Date.now();
+        enterSelect(key);
+      }, 500);
+    },
+    onPointerUp: () => {
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    },
+    onPointerLeave: () => {
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    },
+    onPointerCancel: () => {
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    },
+    onContextMenu: (e: { preventDefault: () => void }) => {
+      e.preventDefault();
+      if (!selectMode) {
+        longPressedAt.current = Date.now();
+        enterSelect(key);
+      }
+    },
+  });
+
+  const justLongPressed = () => Date.now() - longPressedAt.current < 700;
+
+  /** مفاتيح العناصر الظاهرة الآن (لتحديد الكل) */
+  const visibleKeys = (): string[] => {
+    if (!index) return [];
+    if (searching) return searchResults.slice(0, 300).map(fileKey);
+    if (view.kind === "category") return categoryFiles.slice(0, 300).map(fileKey);
+    if (!browseFolder) return [];
+    if (filter === "large") {
+      return subtreeFiles(browsePath)
+        .filter((f) => f.size >= LARGE_BYTES)
+        .sort((a, b) => b.size - a.size)
+        .slice(0, 300)
+        .map(fileKey);
+    }
+    if (filter === "folders") return browseFolder.children.map((c) => folderKey(c.path));
+    return [
+      ...browseFolder.children.map((c) => folderKey(c.path)),
+      ...browseFolder.files.map(fileKey),
+    ];
+  };
+
+  const allVisibleSelected = (() => {
+    const keys = visibleKeys();
+    return keys.length > 0 && keys.every((k) => selected.has(k));
+  })();
+
+  const toggleSelectAll = () => {
+    const keys = visibleKeys();
+    setSelectMode(true);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (keys.every((k) => next.has(k))) keys.forEach((k) => next.delete(k));
+      else keys.forEach((k) => next.add(k));
+      return next;
+    });
+  };
+
+  const bulkSummary = (
+    verb: string,
+    result: { succeeded: number; failed: number },
+  ): string =>
+    result.failed === 0
+      ? `${verb} ${result.succeeded} عنصر`
+      : `${verb} ${result.succeeded} عنصر وتعذّر ${result.failed}`;
+
+  const shareSelected = async () => {
+    const files = selectedFiles();
+    if (isNativeAndroid) {
+      const paths = files
+        .map((f) => f.nativePath)
+        .filter((v): v is string => Boolean(v));
+      if (!paths.length) {
+        actions.notify("حدّد ملفات للمشاركة — المجلدات لا تُشارك");
+        return;
+      }
+      try {
+        const result = await DeviceStorage.shareMany({ paths });
+        if (result.succeeded > 0) {
+          clearSelection();
+          if (result.failed > 0) {
+            actions.notify(`شُورك ${result.succeeded} ملف وتعذّر ${result.failed}`);
+          }
+        } else {
+          actions.notify("تعذّرت مشاركة الملفات المحددة");
+        }
+      } catch (e) {
+        actions.notify(nativeError(e));
+      }
+      return;
+    }
+    try {
+      const picked: File[] = [];
+      for (const entry of files) {
+        try {
+          picked.push(await fileOf(entry));
+        } catch {
+          /* يُتخطى غير القابل للقراءة */
+        }
+      }
+      if (picked.length && navigator.canShare?.({ files: picked })) {
+        await navigator.share({ files: picked });
+        clearSelection();
+      } else {
+        actions.notify("المشاركة غير متاحة هنا — احفظ الملفات في «ملفاتي» ثم شاركها منها");
+      }
+    } catch {
+      /* ألغى المستخدم المشاركة */
+    }
+  };
+
+  const runBulkOp = async () => {
+    if (!bulkOp || bulkBusy) return;
+    const paths = selectedNativePaths();
+    if (!paths.length) {
+      actions.notify("لا عناصر محددة من الهاتف");
+      setBulkOp(null);
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const result =
+        bulkOp === "delete"
+          ? await DeviceStorage.deleteMany({ paths })
+          : bulkOp === "move"
+            ? await DeviceStorage.moveMany({ paths, destDir: folderNativePath(nativeDest) })
+            : await DeviceStorage.copyMany({ paths, destDir: folderNativePath(nativeDest) });
+      const verb =
+        bulkOp === "delete" ? "حُذف" : bulkOp === "move" ? "نُقل" : "نُسخ";
+      setBulkOp(null);
+      if (result.succeeded > 0) {
+        forgetScan();
+        clearSelection();
+        actions.notify(bulkSummary(verb, result));
+        await loadPhone(true);
+      } else {
+        actions.notify("تعذّرت العملية على كل العناصر المحددة");
+      }
+    } catch (e) {
+      actions.notify(nativeError(e));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const saveSelected = () => {
+    const byId = new Map<string, IndexedFile>();
+    for (const f of selectedFiles()) byId.set(f.id, f);
+    for (const path of selectedFolderPaths()) {
+      for (const f of subtreeFiles(path)) byId.set(f.id, f);
+    }
+    void saveEntries([...byId.values()]);
+  };
+
   // ------------------------------------------------------------- صفوف القائمة
 
   const menuItemClass =
@@ -1429,27 +1641,29 @@ export function DeviceFiles({
     </button>
   );
 
+  const selectCheckbox = (key: string, label: string) => (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={selected.has(key)}
+      aria-label={`تحديد ${label}`}
+      onClick={() => toggleSelected(key)}
+      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 transition active:scale-95 ${
+        selected.has(key)
+          ? "border-transparent bg-[var(--accent)] text-white"
+          : "border-[var(--border)] bg-[var(--surface)] text-transparent"
+      }`}
+    >
+      <Check size={15} strokeWidth={3} />
+    </button>
+  );
+
   const fileRow = (entry: IndexedFile, showDir = false) => {
     const isFavorite = favorites.has(favoriteId(entry));
     const key = `file:${entry.id}`;
     return (
       <li key={entry.id} className={`relative flex items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
-        {selected.size > 0 && (
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={selected.has(entry.id)}
-            aria-label={`تحديد ${entry.name}`}
-            onClick={() => toggleSelected(entry.id)}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 transition active:scale-95 ${
-              selected.has(entry.id)
-                ? "border-transparent bg-[var(--accent)] text-white"
-                : "border-[var(--border)] bg-[var(--surface)] text-transparent"
-            }`}
-          >
-            <Check size={15} strokeWidth={3} />
-          </button>
-        )}
+        {selectMode && selectCheckbox(key, entry.name)}
         {kindOf(entry.name, entry.type) === "image" && entry.size < 20 * 1024 * 1024 ? (
           <DeviceThumb entry={entry} />
         ) : (
@@ -1457,9 +1671,15 @@ export function DeviceFiles({
         )}
         <button
           type="button"
-          aria-label={`فتح ${entry.name}`}
-          onClick={() => openEntry(entry)}
-          className="min-w-0 flex-1 py-2 text-start"
+          aria-label={selectMode ? `تحديد ${entry.name}` : `فتح ${entry.name}`}
+          aria-pressed={selectMode ? selected.has(key) : undefined}
+          {...longPressProps(key)}
+          onClick={() => {
+            if (justLongPressed()) return;
+            if (selectMode) toggleSelected(key);
+            else openEntry(entry);
+          }}
+          className="min-w-0 flex-1 select-none py-2 text-start"
         >
           <span className="flex items-center gap-1.5">
             <span className="truncate text-[15px] font-bold" dir="auto">
@@ -1475,7 +1695,7 @@ export function DeviceFiles({
             {showDir && entry.dir ? ` • ${entry.dir}` : ""}
           </span>
         </button>
-        {rowMenuButton(key, `خيارات ${entry.name}`)}
+        {!selectMode && rowMenuButton(key, `خيارات ${entry.name}`)}
         {rowMenu === key && (
           <div className="absolute end-0 top-11 z-40 w-56 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
             <button type="button" className={menuItemClass} onClick={() => openEntry(entry)}>
@@ -1525,12 +1745,12 @@ export function DeviceFiles({
               type="button"
               className={menuItemClass}
               onClick={() => {
-                toggleSelected(entry.id);
+                toggleSelected(key);
                 setRowMenu(null);
               }}
             >
               <Check size={18} className="text-[var(--accent)]" />
-              {selected.has(entry.id) ? "إلغاء التحديد" : "تحديد لحفظ جماعي"}
+              {selected.has(key) ? "إلغاء التحديد" : "تحديد"}
             </button>
             {entry.nativePath && (
               <>
@@ -1606,11 +1826,22 @@ export function DeviceFiles({
     const subFiles = subtreeFiles(folder.path);
     return (
       <li key={folder.path} className={`relative flex items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
+        {selectMode && selectCheckbox(key, folder.name)}
         <button
           type="button"
-          aria-label={`فتح مجلد ${folder.name}، ${itemsLabel(folder.itemCount)}`}
-          onClick={() => openFolder(folder.path)}
-          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-start"
+          aria-label={
+            selectMode
+              ? `تحديد مجلد ${folder.name}`
+              : `فتح مجلد ${folder.name}، ${itemsLabel(folder.itemCount)}`
+          }
+          aria-pressed={selectMode ? selected.has(key) : undefined}
+          {...longPressProps(key)}
+          onClick={() => {
+            if (justLongPressed()) return;
+            if (selectMode) toggleSelected(key);
+            else openFolder(folder.path);
+          }}
+          className="flex min-w-0 flex-1 select-none items-center gap-2 py-1.5 text-start"
         >
           <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center text-[#64748b]">
             {isCamera ? <Camera size={25} strokeWidth={1.7} /> : <Folder size={26} strokeWidth={1.6} />}
@@ -1625,12 +1856,23 @@ export function DeviceFiles({
             </span>
           </span>
         </button>
-        {rowMenuButton(key, `خيارات مجلد ${folder.name}`)}
+        {!selectMode && rowMenuButton(key, `خيارات مجلد ${folder.name}`)}
         {rowMenu === key && (
           <div className="absolute end-0 top-11 z-40 w-60 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
             <button type="button" className={menuItemClass} onClick={() => openFolder(folder.path)}>
               <FolderOpen size={18} className="text-[var(--accent)]" />
               فتح المجلد
+            </button>
+            <button
+              type="button"
+              className={menuItemClass}
+              onClick={() => {
+                toggleSelected(key);
+                setRowMenu(null);
+              }}
+            >
+              <Check size={18} className="text-[var(--accent)]" />
+              {selected.has(key) ? "إلغاء التحديد" : "تحديد"}
             </button>
             <button
               type="button"
@@ -1760,6 +2002,16 @@ export function DeviceFiles({
 
   const headerActions = (
     <>
+      {index && !selectMode && (
+        <button
+          type="button"
+          aria-label="تحديد"
+          onClick={() => setSelectMode(true)}
+          className={headerButton}
+        >
+          <ListChecks size={22} />
+        </button>
+      )}
       <button
         type="button"
         aria-label="بحث في الملفات"
@@ -1836,6 +2088,37 @@ export function DeviceFiles({
       </div>
     </>
   );
+
+  const destPicker = index ? (
+            <div className="mt-3 max-h-[42vh] overflow-y-auto rounded-[14px] border border-[var(--border)]">
+              {["", ...[...stats.folders.map((f) => f.path), browsePath]]
+                .filter((v, i, a) => a.indexOf(v) === i)
+                .concat(
+                  index.files
+                    .map((f) => f.dir)
+                    .filter((v, i, a) => v && a.indexOf(v) === i)
+                    .sort((a, b) => a.localeCompare(b))
+                    .slice(0, 200),
+                )
+                .filter((v, i, a) => a.indexOf(v) === i)
+                .map((path) => (
+                  <button
+                    key={path || "root"}
+                    type="button"
+                    aria-pressed={nativeDest === path}
+                    onClick={() => setNativeDest(path)}
+                    className={`flex w-full items-center gap-2.5 px-4 py-3 text-start font-bold transition ${
+                      nativeDest === path ? "bg-[#ede9fe] text-[var(--accent)] dark:bg-[var(--surface-2)]" : ""
+                    }`}
+                  >
+                    <Folder size={18} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate" dir="auto">
+                      {path || index.rootName}
+                    </span>
+                    {nativeDest === path && <Check size={16} strokeWidth={3} aria-hidden />}
+                  </button>
+                ))}
+            </div>  ) : null;
 
   // ------------------------------------------------------------- أوراق سفلية
 
@@ -2545,7 +2828,7 @@ export function DeviceFiles({
                     setMetaOnly(false);
                     setRestoredAt(null);
                     setCacheSkipped(0);
-                    setSelected(new Set());
+                    clearSelection();
                     onSaved();
                   }}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] transition active:scale-95"
@@ -2798,7 +3081,7 @@ export function DeviceFiles({
       </div>
 
       {/* الزر العائم «جديد» */}
-      {!grantSheet && !newSheet && !manageSheet && !deviceSheet && selected.size === 0 && (
+      {!grantSheet && !newSheet && !manageSheet && !deviceSheet && !selectMode && (
         <button
           type="button"
           aria-label="جديد"
@@ -2900,7 +3183,7 @@ export function DeviceFiles({
                     setMetaOnly(false);
                     setRestoredAt(null);
                     setCacheSkipped(0);
-                    setSelected(new Set());
+                    clearSelection();
                     setManageSheet(false);
                     onSaved();
                     goHomeView();
@@ -3000,37 +3283,7 @@ export function DeviceFiles({
                 className="mt-3 w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-bold outline-none focus:border-[var(--accent)]"
               />
             )}
-            {(nativeOp.kind === "move" || nativeOp.kind === "copy") && index && (
-              <div className="mt-3 max-h-[42vh] overflow-y-auto rounded-[14px] border border-[var(--border)]">
-                {["", ...[...stats.folders.map((f) => f.path), browsePath]]
-                  .filter((v, i, a) => a.indexOf(v) === i)
-                  .concat(
-                    index.files
-                      .map((f) => f.dir)
-                      .filter((v, i, a) => v && a.indexOf(v) === i)
-                      .sort((a, b) => a.localeCompare(b))
-                      .slice(0, 200),
-                  )
-                  .filter((v, i, a) => a.indexOf(v) === i)
-                  .map((path) => (
-                    <button
-                      key={path || "root"}
-                      type="button"
-                      aria-pressed={nativeDest === path}
-                      onClick={() => setNativeDest(path)}
-                      className={`flex w-full items-center gap-2.5 px-4 py-3 text-start font-bold transition ${
-                        nativeDest === path ? "bg-[#ede9fe] text-[var(--accent)] dark:bg-[var(--surface-2)]" : ""
-                      }`}
-                    >
-                      <Folder size={18} aria-hidden />
-                      <span className="min-w-0 flex-1 truncate" dir="auto">
-                        {path || index.rootName}
-                      </span>
-                      {nativeDest === path && <Check size={16} strokeWidth={3} aria-hidden />}
-                    </button>
-                  ))}
-              </div>
-            )}
+            {(nativeOp.kind === "move" || nativeOp.kind === "copy") && destPicker}
             <div className="mt-4 flex flex-col gap-2.5 pb-5">
               {nativeOp.kind !== "properties" && (
                 <PrimaryButton
@@ -3077,6 +3330,65 @@ export function DeviceFiles({
             </div>
           </>,
           () => setNativeOp(null),
+        )}
+
+      {bulkOp &&
+        bottomSheet(
+          bulkOp === "delete"
+            ? "حذف المحدد من الهاتف"
+            : bulkOp === "move"
+              ? "نقل المحدد إلى"
+              : "نسخ المحدد إلى",
+          <>
+            <h2 className="text-[19px] font-extrabold">
+              {bulkOp === "delete"
+                ? "حذف المحدد من الهاتف؟"
+                : bulkOp === "move"
+                  ? "نقل المحدد إلى…"
+                  : "نسخ المحدد إلى…"}
+            </h2>
+            <p className="mt-1.5 font-bold">تم تحديد {selected.size} عنصر</p>
+            {bulkOp === "delete" && (
+              <p className="mt-1.5 leading-relaxed text-[var(--dim)]">
+                سيُحذف {selected.size} عنصر من الهاتف نهائيًا، بما فيه المجلدات
+                وكل ما داخلها، ولا يمكن التراجع.
+              </p>
+            )}
+            {(bulkOp === "move" || bulkOp === "copy") && destPicker}
+            <div className="mt-4 flex flex-col gap-2.5 pb-5">
+              <PrimaryButton
+                onClick={() => void runBulkOp()}
+                ariaLabel={
+                  bulkOp === "delete"
+                    ? "تأكيد حذف المحدد من الهاتف"
+                    : bulkOp === "move"
+                      ? "تأكيد نقل المحدد"
+                      : "تأكيد نسخ المحدد"
+                }
+              >
+                {bulkBusy ? (
+                  <Spinner />
+                ) : bulkOp === "delete" ? (
+                  <Trash2 size={20} />
+                ) : (
+                  <Check size={20} />
+                )}
+                {bulkOp === "delete"
+                  ? `حذف ${selected.size} نهائيًا`
+                  : bulkOp === "move"
+                    ? "نقل هنا"
+                    : "نسخ هنا"}
+              </PrimaryButton>
+              <button
+                type="button"
+                onClick={() => setBulkOp(null)}
+                className="py-2 font-bold text-[var(--dim)] transition active:scale-95"
+              >
+                إلغاء
+              </button>
+            </div>
+          </>,
+          () => setBulkOp(null),
         )}
 
       {askAccess &&
@@ -3192,28 +3504,82 @@ export function DeviceFiles({
           },
         )}
 
-      {selected.size > 0 && index && (
-        <div className="fixed inset-x-4 bottom-safe-offset-20 z-40 mx-auto flex max-w-[520px] items-center gap-2 rounded-[18px] bg-[#241d3f] p-2.5 shadow-xl dark:bg-white">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() =>
-              void saveEntries(index.files.filter((f) => selected.has(f.id)))
-            }
-            className="flex flex-1 items-center justify-center gap-2 rounded-[12px] px-4 py-3 font-extrabold text-white transition active:scale-[0.99] disabled:opacity-50"
-            style={{ background: "var(--grad)" }}
-          >
-            <Save size={18} />
-            {saving ? "جارٍ الحفظ…" : `حفظ ${selected.size} في «ملفاتي»`}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelected(new Set())}
-            aria-label="إلغاء التحديد"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-white/15 text-white transition active:scale-95 dark:bg-[#241d3f]/10 dark:text-[#241d3f]"
-          >
-            <X size={18} />
-          </button>
+      {selectMode && index && (
+        <div className="fixed inset-x-3 bottom-safe-offset-20 z-40 mx-auto max-w-[540px] rounded-[20px] bg-[#241d3f] p-3 shadow-xl dark:bg-white">
+          <div className="flex items-center gap-2 px-1 pb-2">
+            <p className="flex-1 font-extrabold text-white dark:text-[#241d3f]">
+              تم تحديد {selected.size} عنصر
+            </p>
+            <button
+              type="button"
+              onClick={toggleSelectAll}
+              aria-pressed={allVisibleSelected}
+              className="rounded-full bg-white/15 px-3 py-1.5 text-[13px] font-extrabold text-white transition active:scale-95 dark:bg-[#241d3f]/10 dark:text-[#241d3f]"
+            >
+              {allVisibleSelected ? "إلغاء تحديد الكل" : "تحديد الكل"}
+            </button>
+            <button
+              type="button"
+              onClick={clearSelection}
+              aria-label="إلغاء التحديد"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-white transition active:scale-95 dark:bg-[#241d3f]/10 dark:text-[#241d3f]"
+            >
+              <X size={17} />
+            </button>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            <button
+              type="button"
+              disabled={selected.size === 0 || saving}
+              onClick={saveSelected}
+              className="flex flex-col items-center gap-1 rounded-[12px] bg-white/10 px-1 py-2.5 text-[12px] font-extrabold text-white transition active:scale-95 disabled:opacity-40 dark:bg-[#241d3f]/5 dark:text-[#241d3f]"
+            >
+              <Save size={19} aria-hidden />
+              {saving ? "جارٍ الحفظ…" : "حفظ"}
+            </button>
+            <button
+              type="button"
+              disabled={selected.size === 0}
+              onClick={() => void shareSelected()}
+              className="flex flex-col items-center gap-1 rounded-[12px] bg-white/10 px-1 py-2.5 text-[12px] font-extrabold text-white transition active:scale-95 disabled:opacity-40 dark:bg-[#241d3f]/5 dark:text-[#241d3f]"
+            >
+              <Share2 size={19} aria-hidden />
+              مشاركة
+            </button>
+            <button
+              type="button"
+              disabled={selected.size === 0 || !isNativeAndroid}
+              onClick={() => {
+                setNativeDest(browsePath);
+                setBulkOp("move");
+              }}
+              className="flex flex-col items-center gap-1 rounded-[12px] bg-white/10 px-1 py-2.5 text-[12px] font-extrabold text-white transition active:scale-95 disabled:opacity-40 dark:bg-[#241d3f]/5 dark:text-[#241d3f]"
+            >
+              <FolderInput size={19} aria-hidden />
+              نقل
+            </button>
+            <button
+              type="button"
+              disabled={selected.size === 0 || !isNativeAndroid}
+              onClick={() => {
+                setNativeDest(browsePath);
+                setBulkOp("copy");
+              }}
+              className="flex flex-col items-center gap-1 rounded-[12px] bg-white/10 px-1 py-2.5 text-[12px] font-extrabold text-white transition active:scale-95 disabled:opacity-40 dark:bg-[#241d3f]/5 dark:text-[#241d3f]"
+            >
+              <Copy size={19} aria-hidden />
+              نسخ
+            </button>
+            <button
+              type="button"
+              disabled={selected.size === 0 || !isNativeAndroid}
+              onClick={() => setBulkOp("delete")}
+              className="flex flex-col items-center gap-1 rounded-[12px] bg-[#dc2626] px-1 py-2.5 text-[12px] font-extrabold text-white transition active:scale-95 disabled:opacity-40"
+            >
+              <Trash2 size={19} aria-hidden />
+              حذف
+            </button>
+          </div>
         </div>
       )}
     </div>
