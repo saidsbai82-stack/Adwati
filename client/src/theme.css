@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+/* Tajawal — loaded from Google Fonts in client/index.html
+   (font binaries are not committed to this repository). */
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #fafafe;
+  --surface: #ffffff;
+  --surface-2: #f1f0f8;
+  --text: #1a1926;
+  --dim: #7c7c8e;
+  --border: #e9e8f1;
+  --accent: #7c3aed;
+  --on-accent: #ffffff;
+  --hero: linear-gradient(90deg, #9333ea 0%, #7c3aed 45%, #4f7cff 100%);
+  --grad: linear-gradient(90deg, #9333ea 0%, #7c3aed 48%, #4f7cff 100%);
+  --pastel-teal: #d3f0ea;
+  --pastel-green: #d9f3e0;
+  --pastel-blue: #dbe7fd;
+  --pastel-text: #0b3b36;
+  --radius: 18px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #100e1c;
+    --surface: #1c1a2e;
+    --surface-2: #282542;
+    --text: #f1eefc;
+    --dim: #a49fc0;
+    --border: #322e52;
+    --accent: #9d6bff;
+    --on-accent: #ffffff;
+    --hero: linear-gradient(120deg, #6d28d9 0%, #5b21b6 45%, #1d4ed8 100%);
+    --grad: linear-gradient(90deg, #a855f7, #7c3aed 48%, #3b82f6);
+    --pastel-teal: #123a36;
+    --pastel-green: #143626;
+    --pastel-blue: #1b2c52;
+    --pastel-text: #d7f5ee;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #100e1c;
+  --surface: #1c1a2e;
+  --surface-2: #282542;
+  --text: #f1eefc;
+  --dim: #a49fc0;
+  --border: #322e52;
+  --accent: #9d6bff;
+  --on-accent: #ffffff;
+  --hero: linear-gradient(120deg, #6d28d9 0%, #5b21b6 45%, #1d4ed8 100%);
+  --grad: linear-gradient(90deg, #a855f7, #7c3aed 48%, #3b82f6);
+  --pastel-teal: #123a36;
+  --pastel-green: #143626;
+  --pastel-blue: #1b2c52;
+  --pastel-text: #d7f5ee;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+input[type="range"] { accent-color: var(--accent); }
+
+body {
+  font-family: "Tajawal", "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: var(--bg);
+  color: var(--text);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
+
+/* Rich-text editor + document preview typography */
+.doc-body {
+  line-height: 1.9;
+  font-size: 17px;
+  word-wrap: break-word;
+}
+.doc-body h1 { font-size: 28px; font-weight: 800; margin: 0.6em 0 0.4em; }
+.doc-body h2 { font-size: 23px; font-weight: 800; margin: 0.6em 0 0.4em; }
+.doc-body h3 { font-size: 20px; font-weight: 700; margin: 0.6em 0 0.4em; }
+.doc-body p { margin: 0.45em 0; }
+.doc-body ul { list-style: disc; padding-inline-start: 1.6em; margin: 0.45em 0; }
+.doc-body ol { list-style: decimal; padding-inline-start: 1.6em; margin: 0.45em 0; }
+.doc-body table { border-collapse: collapse; width: 100%; margin: 0.7em 0; font-size: 15px; }
+.doc-body td, .doc-body th { border: 1px solid #b9c0d4; padding: 6px 9px; }
+.doc-body img { max-width: 100%; height: auto; border-radius: 8px; }
+.doc-body a { color: #1d4ed8; text-decoration: underline; }
+.doc-body blockquote { border-inline-start: 4px solid #c7cede; padding-inline-start: 12px; color: #444c5e; margin: 0.6em 0; }
+.doc-body[contenteditable="true"]:focus { outline: none; }
+.doc-body[contenteditable="true"]:empty::before {
+  content: attr(data-placeholder);
+  color: var(--dim);
+  pointer-events: none;
+}
+
+.sheet-table { border-collapse: collapse; font-size: 13px; }
+.sheet-table td, .sheet-table th {
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  white-space: nowrap;
+  background: var(--surface);
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* Section panel + tool cards reveal */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.rise-in { animation: rise-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .rise-in { animation: none; }
+}
+
+/* Soft, light shadows like the mockups (overrides Tailwind defaults) */
+.shadow-sm { box-shadow: 0 1px 2px rgb(26 20 60 / 0.04), 0 4px 16px rgb(26 20 60 / 0.05); }
+.shadow-md { box-shadow: 0 2px 6px rgb(26 20 60 / 0.06), 0 10px 24px rgb(76 29 149 / 0.12); }
+.shadow-lg { box-shadow: 0 4px 12px rgb(26 20 60 / 0.08), 0 16px 36px rgb(76 29 149 / 0.16); }
+.shadow-xl { box-shadow: 0 8px 20px rgb(26 20 60 / 0.10), 0 24px 48px rgb(76 29 149 / 0.18); }
+
+/* Violet quality slider with a white-ringed thumb, as in the mockups */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #a78bfa);
+  outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgb(124 58 237 / 0.45);
+  cursor: pointer;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgb(124 58 237 / 0.45);
+  cursor: pointer;
+}
+input[type="range"]:disabled { opacity: 0.55; }
+
+/* LTR languages (English/Spanish/French): mirror directional icons that
+   were drawn for the RTL layout (forward chevrons, back arrows). */
+html[dir="ltr"] svg.lucide-chevron-left,
+html[dir="ltr"] svg.lucide-chevron-right,
+html[dir="ltr"] svg.lucide-arrow-left,
+html[dir="ltr"] svg.lucide-arrow-right {
+  transform: scaleX(-1);
+}
