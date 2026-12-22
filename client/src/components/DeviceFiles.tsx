@@ -548,15 +548,15 @@ function CategoryCard({
           ? category.label
           : `${category.label}: ${grouped(count)} ${category.unit}، ${formatBytesAr(size ?? 0)}`
       }
-      className="flex min-h-[78px] items-center gap-1.5 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-2.5 text-start shadow-sm transition active:scale-[0.97]"
+      className="flex min-h-[78px] min-w-0 items-center gap-1.5 overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-2.5 text-start shadow-sm transition active:scale-[0.97]"
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-extrabold leading-tight">{category.label}</span>
-        <span className="mt-0.5 block text-[11px] font-semibold leading-tight text-[var(--dim)]">
+        <span className="block truncate text-[11px] font-extrabold leading-tight">{category.label}</span>
+        <span className="mt-0.5 block truncate text-[11px] font-semibold leading-tight text-[var(--dim)]">
           {count === null ? "—" : `${grouped(count)} ${category.unit}`}
         </span>
         {count !== null && count > 0 && size !== null && (
-          <span className="block text-[10.5px] font-medium leading-tight text-[var(--dim)]">
+          <span className="block truncate text-[10.5px] font-medium leading-tight text-[var(--dim)]">
             {formatBytesAr(size)}
           </span>
         )}
@@ -1697,7 +1697,7 @@ export function DeviceFiles({
         </button>
         {!selectMode && rowMenuButton(key, `خيارات ${entry.name}`)}
         {rowMenu === key && (
-          <div className="absolute end-0 top-11 z-40 w-56 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+          <div className="absolute end-0 top-11 z-40 w-56 max-w-[calc(100vw-2rem)] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
             <button type="button" className={menuItemClass} onClick={() => openEntry(entry)}>
               <Eye size={18} className="text-[var(--accent)]" />
               فتح
@@ -1858,7 +1858,7 @@ export function DeviceFiles({
         </button>
         {!selectMode && rowMenuButton(key, `خيارات مجلد ${folder.name}`)}
         {rowMenu === key && (
-          <div className="absolute end-0 top-11 z-40 w-60 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+          <div className="absolute end-0 top-11 z-40 w-60 max-w-[calc(100vw-2rem)] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
             <button type="button" className={menuItemClass} onClick={() => openFolder(folder.path)}>
               <FolderOpen size={18} className="text-[var(--accent)]" />
               فتح المجلد
@@ -1975,10 +1975,10 @@ export function DeviceFiles({
   // ------------------------------------------------------------- الترويسة
 
   const headerButton =
-    "flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 hover:bg-[var(--surface-2)]";
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition active:scale-95 hover:bg-[var(--surface-2)]";
 
   const sortMenu = (
-    <div className="absolute end-0 top-11 z-40 w-48 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+    <div className="absolute end-0 top-11 z-40 w-48 max-w-[calc(100vw-2rem)] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
       <p className="px-3 pb-1 pt-2 text-[12.5px] font-bold text-[var(--dim)]">فرز حسب</p>
       {SORTS.map((s) => (
         <button
@@ -2051,7 +2051,7 @@ export function DeviceFiles({
           <MoreVertical size={21} />
         </button>
         {menu === "more" && (
-          <div className="absolute end-0 top-11 z-40 w-56 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
+          <div className="absolute end-0 top-11 z-40 w-56 max-w-[calc(100vw-2rem)] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
             <button
               type="button"
               onClick={() => {
@@ -2197,7 +2197,7 @@ export function DeviceFiles({
                   aria-label={`الانتقال إلى ${crumb.label}`}
                   aria-current={crumb.path === browsePath ? "page" : undefined}
                   onClick={() => openFolder(crumb.path)}
-                  className={`rounded px-0.5 py-0.5 transition active:scale-95 ${
+                  className={`max-w-[40vw] truncate rounded px-0.5 py-0.5 transition active:scale-95 ${
                     crumb.path === browsePath ? "font-extrabold text-[var(--text)]" : ""
                   }`}
                 >
@@ -2210,14 +2210,14 @@ export function DeviceFiles({
 
         {index && browseFolder && (
           <>
-            <div className="mt-2.5 flex items-center gap-1.5">
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               {FILTERS.map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   aria-pressed={filter === f.id}
                   onClick={() => setFilter(f.id)}
-                  className={`rounded-full border px-3 py-1 text-[12.5px] font-bold transition active:scale-95 ${
+                  className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-[12.5px] font-bold transition active:scale-95 ${
                     filter === f.id
                       ? "border-transparent bg-[#dbeafe] text-[#1d4ed8] dark:bg-[var(--surface-2)] dark:text-[var(--accent)]"
                       : "border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
@@ -2232,7 +2232,7 @@ export function DeviceFiles({
                   aria-label={`فرز حسب: ${SORTS.find((s) => s.id === sort)?.label ?? ""}`}
                   aria-expanded={menu === "browseSort"}
                   onClick={() => setMenu(menu === "browseSort" ? "none" : "browseSort")}
-                  className="flex items-center gap-1 rounded-full px-1.5 py-1 text-[12.5px] font-bold text-[var(--dim)] transition active:scale-95"
+                  className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-1 text-[12.5px] font-bold text-[var(--dim)] transition active:scale-95"
                 >
                   <ListFilter size={15} aria-hidden />
                   <ArrowDown size={13} aria-hidden />
@@ -2412,7 +2412,7 @@ export function DeviceFiles({
           <BarChart3 size={18} />
         </span>
         <h2 className="flex-1 text-[17px] font-extrabold">إحصائيات الجهاز</h2>
-        <span className="text-[12.5px] font-semibold text-[var(--dim)]">
+        <span className="min-w-0 text-end text-[12.5px] font-semibold text-[var(--dim)]">
           {grouped(index.files.length)} ملف • {grouped(stats.folderCount)} مجلد •{" "}
           {formatBytesAr(totalSize)}
         </span>
@@ -2460,14 +2460,14 @@ export function DeviceFiles({
                   className="h-3 w-3 shrink-0 rounded-full"
                   style={{ background: t.color }}
                 />
-                <span className="min-w-0 flex-1 font-bold">{t.label}</span>
-                <span className="text-[13px] font-semibold text-[var(--dim)]">
+                <span className="min-w-0 flex-1 truncate font-bold">{t.label}</span>
+                <span className="shrink-0 text-[13px] font-semibold text-[var(--dim)]">
                   {grouped(t.count)} ملف
                 </span>
-                <span className="w-24 text-end text-[13px] font-extrabold">
+                <span className="w-[4.5rem] shrink-0 truncate text-end text-[13px] font-extrabold">
                   {formatBytesAr(t.size)}
                 </span>
-                <span className="w-14 text-end text-[13px] font-semibold text-[var(--dim)]">
+                <span className="w-11 shrink-0 text-end text-[13px] font-semibold text-[var(--dim)]">
                   {totalSize > 0 ? `${((t.size / totalSize) * 100).toFixed(1)}%` : "—"}
                 </span>
               </li>
@@ -2481,7 +2481,7 @@ export function DeviceFiles({
           <Sparkles size={18} className="text-[var(--accent)]" aria-hidden />
           <h3 className="text-[15px] font-extrabold">تنظيف ذكي</h3>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2.5">
+        <div className="mt-3 grid grid-cols-2 gap-2.5 [&>*]:min-w-0">
           <div className="rounded-[14px] bg-[var(--surface-2)] px-3.5 py-3">
             <p className="flex items-center gap-1.5 text-[13px] font-bold text-[var(--dim)]">
               <Copy size={15} aria-hidden />
@@ -2583,7 +2583,7 @@ export function DeviceFiles({
         {fileList(stats.largest.slice(0, 5), "لا ملفات بعد.", true)}
       </div>
 
-      <div className="mt-5 grid gap-5 sm:grid-cols-2">
+      <div className="mt-5 grid gap-5 [&>*]:min-w-0 sm:grid-cols-2">
         <section aria-label="أحدث الملفات">
           <h3 className="text-[15px] font-extrabold">أحدث الملفات</h3>
           <div className="mt-2 rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 shadow-sm">
@@ -2607,7 +2607,7 @@ export function DeviceFiles({
 
   return (
     <div
-      className="min-h-screen"
+      className="min-h-screen w-full max-w-full overflow-x-clip"
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -2626,7 +2626,7 @@ export function DeviceFiles({
     >
       {/* الترويسة: الحساب + أدواتي • مستكشف الملفات + بحث وخيارات وقائمة */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/97 pt-safe backdrop-blur">
-        <div className="mx-auto flex max-w-[560px] items-center gap-2 px-4 py-2">
+        <div className="mx-auto flex w-full min-w-0 max-w-[560px] items-center gap-2 px-4 py-2">
           {view.kind === "home" ? (
             <>
               <span
@@ -2692,7 +2692,7 @@ export function DeviceFiles({
         />
       )}
 
-      <div className="mx-auto max-w-[560px] px-4 pb-32 pt-3">
+      <div className="mx-auto w-full min-w-0 max-w-[560px] px-4 pb-32 pt-3">
         <ErrorNote message={error} />
 
         {scanning && <Spinner label="جارٍ فحص ملفات المجلد…" />}
@@ -2904,7 +2904,7 @@ export function DeviceFiles({
                     <Zap size={15} className="text-[var(--accent)]" fill="currentColor" aria-hidden />
                     إدارة التخزين
                   </button>
-                  <p className="flex-1 text-center text-[12.5px] font-semibold text-[var(--dim)]">
+                  <p className="min-w-0 flex-1 text-center text-[12.5px] font-semibold text-[var(--dim)]">
                     {index
                       ? `${filesLabel(index.files.length)} من ${index.roots.length} ${index.roots.length === 1 ? "مجلد" : "مجلدات"} • على الجهاز فقط`
                       : "على الجهاز فقط • بدون رفع"}
@@ -2916,7 +2916,7 @@ export function DeviceFiles({
             {/* الأقسام الرئيسية */}
             <section aria-label="الأقسام الرئيسية" className="mt-5">
               <h2 className="text-[17px] font-extrabold">الأقسام الرئيسية</h2>
-              <div className="mt-2 grid grid-cols-3 gap-2">
+              <div className="mt-2 grid grid-cols-3 gap-2 [&>*]:min-w-0">
                 {MAIN_CATEGORIES.map((c) => (
                   <CategoryCard
                     key={c.id}
@@ -2928,7 +2928,7 @@ export function DeviceFiles({
                 ))}
               </div>
               {showExtra && (
-                <div className="mt-2 grid grid-cols-3 gap-2">
+                <div className="mt-2 grid grid-cols-3 gap-2 [&>*]:min-w-0">
                   {EXTRA_CATEGORIES.map((c) => (
                     <CategoryCard
                       key={c.id}
@@ -3507,14 +3507,14 @@ export function DeviceFiles({
       {selectMode && index && (
         <div className="fixed inset-x-3 bottom-safe-offset-20 z-40 mx-auto max-w-[540px] rounded-[20px] bg-[#241d3f] p-3 shadow-xl dark:bg-white">
           <div className="flex items-center gap-2 px-1 pb-2">
-            <p className="flex-1 font-extrabold text-white dark:text-[#241d3f]">
+            <p className="min-w-0 flex-1 truncate font-extrabold text-white dark:text-[#241d3f]">
               تم تحديد {selected.size} عنصر
             </p>
             <button
               type="button"
               onClick={toggleSelectAll}
               aria-pressed={allVisibleSelected}
-              className="rounded-full bg-white/15 px-3 py-1.5 text-[13px] font-extrabold text-white transition active:scale-95 dark:bg-[#241d3f]/10 dark:text-[#241d3f]"
+              className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-3 py-1.5 text-[13px] font-extrabold text-white transition active:scale-95 dark:bg-[#241d3f]/10 dark:text-[#241d3f]"
             >
               {allVisibleSelected ? "إلغاء تحديد الكل" : "تحديد الكل"}
             </button>

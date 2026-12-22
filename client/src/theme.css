@@ -90,11 +90,29 @@
 
 input[type="range"] { accent-color: var(--accent); }
 
+/* لا تمرير أفقي أبدًا: أي عنصر أوسع من الشاشة (شارة عدّاد كبير، صف
+   فلاتر، اسم ملف طويل) كان يدفع التخطيط كله ويقصّ المحتوى في RTL
+   داخل WebView. overflow-x: clip لا يخلق حاوية تمرير، فتبقى
+   الترويسات اللاصقة (sticky) تعمل. */
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   font-family: "Tajawal", "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   background: var(--bg);
   color: var(--text);
+}
+
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
 }
 
 @layer base {

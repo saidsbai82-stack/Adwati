@@ -181,7 +181,7 @@ export function App() {
         aria-label={label}
         aria-current={active ? "page" : undefined}
         onClick={() => goTab(itemTab)}
-        className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[12px] transition ${
+        className={`relative flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-[12px] transition ${
           active ? "font-extrabold text-[var(--accent)]" : "font-medium text-[var(--dim)]"
         }`}
       >
@@ -191,8 +191,13 @@ export function App() {
         <span className="relative">
           {icon}
           {badge > 0 && (
-            <span className="absolute -end-3 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ef4444] px-1 text-[11px] font-bold text-white">
-              {badge}
+            <span
+              aria-hidden
+              className="absolute -end-4 -top-1.5 flex h-5 min-w-5 max-w-11 items-center justify-center truncate rounded-full bg-[#ef4444] px-1 text-[11px] font-bold leading-none text-white"
+            >
+              {badge >= 1000
+                ? `${(badge / 1000).toFixed(badge >= 10000 ? 0 : 1).replace(/\.0$/, "")}k`
+                : badge}
             </span>
           )}
         </span>
@@ -210,7 +215,7 @@ export function App() {
   }
 
   return (
-    <div dir={prefs.lang === "ar" ? "rtl" : "ltr"} lang={prefs.lang} className="min-h-screen bg-[var(--bg)] pb-24 text-[var(--text)]">
+    <div dir={prefs.lang === "ar" ? "rtl" : "ltr"} lang={prefs.lang} className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg)] pb-24 text-[var(--text)]">
 
       {screen.name === "home" && (
         <Home actions={actions} recent={recent} />
