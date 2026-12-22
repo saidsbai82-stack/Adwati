@@ -13,6 +13,13 @@ interface DeviceStoragePlugin {
   checkAccess(): Promise<{ granted: boolean }>;
   requestAccess(): Promise<{ granted: boolean }>;
   scan(options: { limit: number }): Promise<NativeScan>;
+  delete(options: { path: string }): Promise<void>;
+  rename(options: { path: string; name: string }): Promise<{ path: string }>;
+  move(options: { path: string; destDir: string }): Promise<{ path: string }>;
+  copy(options: { path: string; destDir: string }): Promise<{ path: string }>;
+  createFolder(options: { parent: string; name: string }): Promise<{ path: string }>;
+  share(options: { path: string }): Promise<void>;
+  openWith(options: { path: string }): Promise<void>;
 }
 
 export const DeviceStorage = registerPlugin<DeviceStoragePlugin>("DeviceStorage");
@@ -31,4 +38,9 @@ let lastScan: NativeScan | null = null;
 export async function scanPhone(limit: number, fresh = false): Promise<NativeScan> {
   if (fresh || !lastScan) lastScan = await DeviceStorage.scan({ limit });
   return lastScan;
+}
+
+/** نسيان آخر فحص بعد حذف/نقل/إنشاء حتى تُعاد قراءة الهاتف. */
+export function forgetScan() {
+  lastScan = null;
 }

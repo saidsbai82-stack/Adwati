@@ -33,6 +33,10 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderInput,
+  Info,
+  Pencil,
+  ExternalLink,
   HardDrive,
   History,
   Image as ImageIcon,
@@ -75,7 +79,7 @@ import {
   type FsDirHandle,
   type FsFileHandle,
 } from "../lib/device";
-import { DeviceStorage, isNativeAndroid, nativeUrl, scanPhone } from "../lib/native";
+import { DeviceStorage, forgetScan, isNativeAndroid, nativeUrl, scanPhone } from "../lib/native";
 import { listLibrary, listTrash, saveToLibrary } from "../lib/store";
 import { extOf, kindOf, relativeDate, type FileKind } from "../lib/util";
 import { ErrorNote, PrimaryButton, Spinner, type AppActions } from "./ui";
@@ -788,6 +792,19 @@ export function DeviceFiles({
 
   /** نافذة طلب الإذن داخل تطبيق أندرويد */
   const [askAccess, setAskAccess] = useState(false);
+  /** عملية مدير ملفات على عنصر من الهاتف (أندرويد فقط) */
+  const [nativeOp, setNativeOp] = useState<{
+    kind: "delete" | "rename" | "move" | "copy" | "createFolder" | "properties";
+    name: string;
+    path: string;
+    isFolder: boolean;
+    size: number;
+    modified: number;
+    count?: number;
+  } | null>(null);
+  const [nativeName, setNativeName] = useState("");
+  const [nativeDest, setNativeDest] = useState("");
+  const [nativeBusy, setNativeBusy] = useState(false);
 
   const loadPhone = useCallback(
     async (fresh: boolean) => {
@@ -1266,6 +1283,10 @@ export function DeviceFiles({
   };
 
   const shareEntry = async (entry: IndexedFile) => {
+    if (entry.nativePath) {
+      await shareNative(entry.nativePath);
+      return;
+    }
     try {
       const file = await fileOf(entry);
       if (navigator.canShare?.({ files: [file] })) {
@@ -1287,6 +1308,102 @@ export function DeviceFiles({
     void fileOf(entry)
       .then((file) => actions.openViewer({ name: entry.name, blob: file }))
       .catch(() => actions.notify("تعذّرت قراءة هذا الملف"));
+  };
+
+  // --------------------------------------- عمليات مدير الملفات (أندرويد)
+  const nativeRoot = (): string => {
+    const any = index?.files.find((f) => f.nativePath);
+    if (!any?.nativePath) return "";
+    return any.nativePath.slice(0, any.nativePath.length - any.id.length - 1);
+  };
+
+  const folderNativePath = (path: string): string => {
+    const rootPath = nativeRoot();
+    return path ? `${rootPath}/${path}` : rootPath;
+  };
+
+  const nativeError = (e: unknown): string => {
+    const code = e instanceof Error ? e.message : String(e);
+    if (code.includes("ALREADY_EXISTS")) return "يوجد عنصر بهذا الاسم هناك";
+    if (code.includes("NOT_FOUND")) return "لم يُعثر على العنصر — حدّث العرض";
+    if (code.includes("NO_ACCESS")) return "لم يُمنح إذن الوصول إلى الملفات";
+    if (code.includes("SAME_PLACE")) return "العنصر موجود هناك أصلًا";
+    if (code.includes("NO_APP")) return "لا يوجد تطبيق على الهاتف يفتح هذا الملف";
+    if (code.includes("BAD_NAME")) return "اسم غير صالح";
+    return "تعذّرت العملية على الهاتف";
+  };
+
+  const afterNativeChange = async (message: string) => {
+    forgetScan();
+    setNativeOp(null);
+    setSelected(new Set());
+    actions.notify(message);
+    await loadPhone(true);
+  };
+
+  const runNativeOp = async () => {
+    if (!nativeOp || nativeBusy) return;
+    setNativeBusy(true);
+    try {
+      if (nativeOp.kind === "delete") {
+        await DeviceStorage.delete({ path: nativeOp.path });
+        await afterNativeChange(
+          nativeOp.isFolder ? "حُذف المجلد من الهاتف" : "حُذف الملف من الهاتف",
+        );
+      } else if (nativeOp.kind === "rename") {
+        await DeviceStorage.rename({ path: nativeOp.path, name: nativeName.trim() });
+        await afterNativeChange("أُعيدت تسمية العنصر");
+      } else if (nativeOp.kind === "move" || nativeOp.kind === "copy") {
+        const destDir = folderNativePath(nativeDest);
+        if (nativeOp.kind === "move") {
+          await DeviceStorage.move({ path: nativeOp.path, destDir });
+          await afterNativeChange("نُقل العنصر");
+        } else {
+          await DeviceStorage.copy({ path: nativeOp.path, destDir });
+          await afterNativeChange("نُسخ العنصر");
+        }
+      } else if (nativeOp.kind === "createFolder") {
+        await DeviceStorage.createFolder({ parent: nativeOp.path, name: nativeName.trim() });
+        await afterNativeChange("أُنشئ المجلد");
+      }
+    } catch (e) {
+      actions.notify(nativeError(e));
+    } finally {
+      setNativeBusy(false);
+    }
+  };
+
+  const startNativeOp = (
+    kind: "delete" | "rename" | "move" | "copy" | "createFolder" | "properties",
+    name: string,
+    path: string,
+    isFolder: boolean,
+    size = 0,
+    modified = 0,
+    count?: number,
+  ) => {
+    setRowMenu(null);
+    setNativeName(kind === "rename" ? name : "");
+    setNativeDest(browsePath);
+    setNativeOp({ kind, name, path, isFolder, size, modified, count });
+  };
+
+  const shareNative = async (path: string) => {
+    setRowMenu(null);
+    try {
+      await DeviceStorage.share({ path });
+    } catch (e) {
+      actions.notify(nativeError(e));
+    }
+  };
+
+  const openWithNative = async (path: string) => {
+    setRowMenu(null);
+    try {
+      await DeviceStorage.openWith({ path });
+    } catch (e) {
+      actions.notify(nativeError(e));
+    }
   };
 
   const subtreeFiles = (path: string): IndexedFile[] => {
@@ -1415,6 +1532,68 @@ export function DeviceFiles({
               <Check size={18} className="text-[var(--accent)]" />
               {selected.has(entry.id) ? "إلغاء التحديد" : "تحديد لحفظ جماعي"}
             </button>
+            {entry.nativePath && (
+              <>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() => void openWithNative(entry.nativePath as string)}
+                >
+                  <ExternalLink size={18} className="text-[var(--accent)]" />
+                  فتح ببرنامج آخر
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("rename", entry.name, entry.nativePath as string, false, entry.size, entry.modified)
+                  }
+                >
+                  <Pencil size={18} className="text-[var(--accent)]" />
+                  إعادة تسمية
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("move", entry.name, entry.nativePath as string, false, entry.size, entry.modified)
+                  }
+                >
+                  <FolderInput size={18} className="text-[var(--accent)]" />
+                  نقل إلى…
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("copy", entry.name, entry.nativePath as string, false, entry.size, entry.modified)
+                  }
+                >
+                  <Copy size={18} className="text-[var(--accent)]" />
+                  نسخ إلى…
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("properties", entry.name, entry.nativePath as string, false, entry.size, entry.modified)
+                  }
+                >
+                  <Info size={18} className="text-[var(--accent)]" />
+                  خصائص
+                </button>
+                <button
+                  type="button"
+                  className={`${menuItemClass} text-[#dc2626]`}
+                  onClick={() =>
+                    startNativeOp("delete", entry.name, entry.nativePath as string, false, entry.size, entry.modified)
+                  }
+                >
+                  <Trash2 size={18} />
+                  حذف من الهاتف
+                </button>
+              </>
+            )}
           </div>
         )}
       </li>
@@ -1465,6 +1644,70 @@ export function DeviceFiles({
               <Save size={18} className="text-[var(--accent)]" />
               حفظ ملفاته في «ملفاتي» ({grouped(subFiles.length)})
             </button>
+            {isNativeAndroid && index && (
+              <>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("createFolder", folder.name, folderNativePath(folder.path), true)
+                  }
+                >
+                  <FolderPlus size={18} className="text-[var(--accent)]" />
+                  مجلد جديد داخله
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("rename", folder.name, folderNativePath(folder.path), true, folder.size, folder.latest, folder.itemCount)
+                  }
+                >
+                  <Pencil size={18} className="text-[var(--accent)]" />
+                  إعادة تسمية
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("move", folder.name, folderNativePath(folder.path), true, folder.size, folder.latest, folder.itemCount)
+                  }
+                >
+                  <FolderInput size={18} className="text-[var(--accent)]" />
+                  نقل إلى…
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("copy", folder.name, folderNativePath(folder.path), true, folder.size, folder.latest, folder.itemCount)
+                  }
+                >
+                  <Copy size={18} className="text-[var(--accent)]" />
+                  نسخ إلى…
+                </button>
+                <button
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() =>
+                    startNativeOp("properties", folder.name, folderNativePath(folder.path), true, folder.size, folder.latest, folder.itemCount)
+                  }
+                >
+                  <Info size={18} className="text-[var(--accent)]" />
+                  خصائص
+                </button>
+                <button
+                  type="button"
+                  className={`${menuItemClass} text-[#dc2626]`}
+                  onClick={() =>
+                    startNativeOp("delete", folder.name, folderNativePath(folder.path), true, folder.size, folder.latest, folder.itemCount)
+                  }
+                >
+                  <Trash2 size={18} />
+                  حذف من الهاتف
+                </button>
+              </>
+            )}
           </div>
         )}
       </li>
@@ -2583,6 +2826,22 @@ export function DeviceFiles({
                   setDeviceSheet(true);
                 },
               )}
+              {isNativeAndroid &&
+                index &&
+                sheetOption(
+                  <FolderPlus size={21} />,
+                  "مجلد جديد على الهاتف",
+                  "يُنشأ في المجلد المعروض الآن",
+                  () => {
+                    setNewSheet(false);
+                    startNativeOp(
+                      "createFolder",
+                      browsePath ? (browseFolder?.name ?? "") : index.rootName,
+                      folderNativePath(browsePath),
+                      true,
+                    );
+                  },
+                )}
               {sheetOption(<FilePlus size={21} />, "مستند جديد", "اكتب مستندًا واحفظه في «ملفاتي»", () => {
                 setNewSheet(false);
                 actions.openEditor({ title: "مستند جديد", html: "" });
@@ -2665,6 +2924,160 @@ export function DeviceFiles({
           () => setManageSheet(false),
         )}
 
+
+      {nativeOp &&
+        bottomSheet(
+          nativeOp.kind === "delete"
+            ? "حذف من الهاتف"
+            : nativeOp.kind === "rename"
+              ? "إعادة تسمية"
+              : nativeOp.kind === "move"
+                ? "نقل إلى"
+                : nativeOp.kind === "copy"
+                  ? "نسخ إلى"
+                  : nativeOp.kind === "createFolder"
+                    ? "مجلد جديد"
+                    : "خصائص",
+          <>
+            <h2 className="text-[19px] font-extrabold">
+              {nativeOp.kind === "delete"
+                ? "حذف من الهاتف؟"
+                : nativeOp.kind === "rename"
+                  ? "إعادة تسمية"
+                  : nativeOp.kind === "move"
+                    ? "نقل إلى…"
+                    : nativeOp.kind === "copy"
+                      ? "نسخ إلى…"
+                      : nativeOp.kind === "createFolder"
+                        ? "مجلد جديد"
+                        : "خصائص"}
+            </h2>
+            <p className="mt-1.5 truncate font-bold" dir="auto">
+              {nativeOp.name}
+            </p>
+            {nativeOp.kind === "delete" && (
+              <p className="mt-1.5 leading-relaxed text-[var(--dim)]">
+                {nativeOp.isFolder
+                  ? "سيُحذف المجلد وكل ما داخله من الهاتف نهائيًا، ولا يمكن التراجع."
+                  : "سيُحذف الملف من الهاتف نهائيًا، ولا يمكن التراجع."}
+              </p>
+            )}
+            {nativeOp.kind === "properties" && (
+              <div className="mt-3 flex flex-col gap-1.5 text-[14.5px]">
+                <p>
+                  <span className="font-bold">النوع: </span>
+                  {nativeOp.isFolder ? "مجلد" : "ملف"}
+                </p>
+                <p>
+                  <span className="font-bold">الحجم: </span>
+                  {formatBytesAr(nativeOp.size)}
+                </p>
+                {nativeOp.count !== undefined && (
+                  <p>
+                    <span className="font-bold">العناصر: </span>
+                    {itemsLabel(nativeOp.count)}
+                  </p>
+                )}
+                {nativeOp.modified > 0 && (
+                  <p>
+                    <span className="font-bold">آخر تعديل: </span>
+                    {relativeDate(nativeOp.modified)}
+                  </p>
+                )}
+                <p className="break-all" dir="ltr">
+                  <span className="font-bold">المسار: </span>
+                  {nativeOp.path}
+                </p>
+              </div>
+            )}
+            {(nativeOp.kind === "rename" || nativeOp.kind === "createFolder") && (
+              <input
+                value={nativeName}
+                onChange={(e) => setNativeName(e.target.value)}
+                aria-label={nativeOp.kind === "rename" ? "الاسم الجديد" : "اسم المجلد"}
+                placeholder={nativeOp.kind === "rename" ? "الاسم الجديد" : "اسم المجلد"}
+                dir="auto"
+                className="mt-3 w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-bold outline-none focus:border-[var(--accent)]"
+              />
+            )}
+            {(nativeOp.kind === "move" || nativeOp.kind === "copy") && index && (
+              <div className="mt-3 max-h-[42vh] overflow-y-auto rounded-[14px] border border-[var(--border)]">
+                {["", ...[...stats.folders.map((f) => f.path), browsePath]]
+                  .filter((v, i, a) => a.indexOf(v) === i)
+                  .concat(
+                    index.files
+                      .map((f) => f.dir)
+                      .filter((v, i, a) => v && a.indexOf(v) === i)
+                      .sort((a, b) => a.localeCompare(b))
+                      .slice(0, 200),
+                  )
+                  .filter((v, i, a) => a.indexOf(v) === i)
+                  .map((path) => (
+                    <button
+                      key={path || "root"}
+                      type="button"
+                      aria-pressed={nativeDest === path}
+                      onClick={() => setNativeDest(path)}
+                      className={`flex w-full items-center gap-2.5 px-4 py-3 text-start font-bold transition ${
+                        nativeDest === path ? "bg-[#ede9fe] text-[var(--accent)] dark:bg-[var(--surface-2)]" : ""
+                      }`}
+                    >
+                      <Folder size={18} aria-hidden />
+                      <span className="min-w-0 flex-1 truncate" dir="auto">
+                        {path || index.rootName}
+                      </span>
+                      {nativeDest === path && <Check size={16} strokeWidth={3} aria-hidden />}
+                    </button>
+                  ))}
+              </div>
+            )}
+            <div className="mt-4 flex flex-col gap-2.5 pb-5">
+              {nativeOp.kind !== "properties" && (
+                <PrimaryButton
+                  onClick={() => void runNativeOp()}
+                  ariaLabel={
+                    nativeOp.kind === "delete"
+                      ? "تأكيد الحذف من الهاتف"
+                      : nativeOp.kind === "rename"
+                        ? "حفظ الاسم الجديد"
+                        : nativeOp.kind === "move"
+                          ? "تأكيد النقل"
+                          : nativeOp.kind === "copy"
+                            ? "تأكيد النسخ"
+                            : "إنشاء المجلد"
+                  }
+                >
+                  {nativeBusy ? (
+                    <Spinner />
+                  ) : nativeOp.kind === "delete" ? (
+                    <Trash2 size={20} />
+                  ) : nativeOp.kind === "createFolder" ? (
+                    <FolderPlus size={20} />
+                  ) : (
+                    <Check size={20} />
+                  )}
+                  {nativeOp.kind === "delete"
+                    ? "حذف نهائيًا"
+                    : nativeOp.kind === "rename"
+                      ? "حفظ الاسم"
+                      : nativeOp.kind === "move"
+                        ? "نقل هنا"
+                        : nativeOp.kind === "copy"
+                          ? "نسخ هنا"
+                          : "إنشاء"}
+                </PrimaryButton>
+              )}
+              <button
+                type="button"
+                onClick={() => setNativeOp(null)}
+                className="py-2 font-bold text-[var(--dim)] transition active:scale-95"
+              >
+                {nativeOp.kind === "properties" ? "إغلاق" : "إلغاء"}
+              </button>
+            </div>
+          </>,
+          () => setNativeOp(null),
+        )}
 
       {askAccess &&
         bottomSheet(
