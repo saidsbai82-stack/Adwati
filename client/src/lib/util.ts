@@ -20,6 +20,10 @@ export type FileKind =
 export interface NamedBlob {
   name: string;
   blob: Blob;
+  /** مسار الملف على الهاتف (أندرويد): يُعرض/يُشغَّل من مكانه دون نسخ محتواه في الذاكرة، وblob فارغ حينها */
+  nativePath?: string;
+  /** الحجم الحقيقي عندما لا يحمل blob المحتوى (ملفات الهاتف) */
+  size?: number;
 }
 
 export function extOf(name: string): string {

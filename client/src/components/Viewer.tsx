@@ -1,4 +1,4 @@
-import { PenLine, Pencil, Share2 } from "lucide-react";
+import { ExternalLink, Film, Image as ImageIcon, Music, PenLine, Pencil, Play, Share2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   docxToHtml,
@@ -11,6 +11,7 @@ import {
   type SheetData,
 } from "../lib/engines";
 import { saveToLibrary } from "../lib/store";
+import { DeviceStorage, nativeUrl } from "../lib/native";
 import { baseName, formatBytes, kindOf, textToHtml, type NamedBlob } from "../lib/util";
 import { SaveResult } from "./SaveResult";
 import { ErrorNote, FileBadge, ScreenHeader, Spinner, type AppActions } from "./ui";
@@ -41,6 +42,11 @@ export function Viewer({
   actions: AppActions;
 }) {
   const kind = kindOf(file.name, file.blob.type);
+  // ملف من الهاتف: يُعرض من مساره دون نسخ محتواه في الذاكرة
+  const nativePath = file.nativePath;
+  const fileSize = file.size ?? file.blob.size;
+  const isLargeVideo = kind === "video" && fileSize > 100 * 1024 * 1024;
+  const isHugeImage = kind === "image" && fileSize > 50 * 1024 * 1024;
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [html, setHtml] = useState("");
@@ -49,6 +55,9 @@ export function Viewer({
   const [imgUrl, setImgUrl] = useState("");
   const [pageCount, setPageCount] = useState(0);
   const [showSave, setShowSave] = useState(false);
+  const [playInline, setPlayInline] = useState(false);
+  const [showHugeImage, setShowHugeImage] = useState(false);
+  const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const pdfPagesRef = useRef<HTMLDivElement>(null);
   // مصفوفة ثابتة حتى لا تُصفَّر حالة لوحة الحفظ عند كل إعادة رسم
   const saveResults = useMemo(() => [file], [file]);
@@ -60,6 +69,8 @@ export function Viewer({
     setHtml("");
     setSheets([]);
     setShowSave(false);
+    setPlayInline(false);
+    setShowHugeImage(false);
     (async () => {
       try {
         if (kind === "pdf") {
@@ -90,8 +101,11 @@ export function Viewer({
           setSheets(await readWorkbook(file.blob));
         } else if (kind === "ppt") {
           setHtml(slidesToHtml(await readPptx(file.blob)));
+        } else if (nativePath && kind !== "image" && kind !== "video" && kind !== "audio") {
+          // ملف كبير على الهاتف: لا يُحمَّل داخل التطبيق
+          setError("ملف كبير على الهاتف، افتحه ببرنامج آخر حتى لا يثقل التطبيق.");
         } else if (kind === "image" || kind === "video" || kind === "audio") {
-          setImgUrl(URL.createObjectURL(file.blob));
+          if (!nativePath) setImgUrl(URL.createObjectURL(file.blob));
         } else if (kind === "text") {
           setHtml(textToHtml(await file.blob.text()));
         } else if (kind === "html") {
@@ -117,6 +131,38 @@ export function Viewer({
     };
   }, [imgUrl]);
 
+  // إيقاف التشغيل وتحرير الموارد عند مغادرة المعاينة
+  useEffect(() => {
+    return () => {
+      const el = mediaRef.current;
+      if (el) {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      }
+    };
+  }, [file]);
+
+  const mediaUrl = nativePath ? nativeUrl(nativePath) : imgUrl;
+
+  const openWithNative = async () => {
+    if (!nativePath) return;
+    try {
+      await DeviceStorage.openWith({ path: nativePath });
+    } catch {
+      setError("تعذّر فتح الملف ببرنامج آخر على هذا الهاتف.");
+    }
+  };
+
+  const shareNative = async () => {
+    if (!nativePath) return;
+    try {
+      await DeviceStorage.share({ path: nativePath });
+    } catch {
+      setError("تعذّرت مشاركة الملف من هذا الهاتف.");
+    }
+  };
+
   const openInEditor = async () => {
     try {
       let editorHtml = html;
@@ -139,7 +185,7 @@ export function Viewer({
     <div className="pb-10">
       <ScreenHeader
         title={file.name}
-        subtitle={`${formatBytes(file.blob.size)}${kind === "pdf" && pageCount ? ` · ${pageCount} صفحة` : ""}`}
+        subtitle={`${formatBytes(fileSize)}${kind === "pdf" && pageCount ? ` · ${pageCount} صفحة` : ""}`}
         onBack={actions.goBack}
         right={
           <button
@@ -190,30 +236,148 @@ export function Viewer({
         {showSave && (
           <div className="mb-4">
             {/* الملف قد لا يكون في «ملفاتي» (من الهاتف مثلًا)، لذا زر حفظها فيها مفعّل */}
-            <SaveResult
-              results={saveResults}
-              notify={actions.notify}
-              savedInLibrary={false}
-              onSaveToLibrary={async () => {
-                await saveToLibrary(file.name, file.blob);
-              }}
-            />
+            {nativePath ? (
+              <div className="flex flex-wrap gap-2 rounded-2xl bg-[var(--surface)] p-4 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => void shareNative()}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2.5 font-bold text-[var(--on-accent)]"
+                >
+                  <Share2 size={16} /> مشاركة خارجيًا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openWithNative()}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-4 py-2.5 font-bold shadow-sm ring-1 ring-[var(--border)]"
+                >
+                  <ExternalLink size={16} /> فتح ببرنامج آخر
+                </button>
+              </div>
+            ) : (
+              <SaveResult
+                results={saveResults}
+                notify={actions.notify}
+                savedInLibrary={false}
+                onSaveToLibrary={async () => {
+                  await saveToLibrary(file.name, file.blob);
+                }}
+              />
+            )}
           </div>
         )}
 
         {loading && <Spinner label="جارٍ فتح الملف…" />}
         <ErrorNote message={error} />
+        {nativePath && error && (
+          <button
+            type="button"
+            onClick={() => void openWithNative()}
+            className="mb-4 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-[var(--on-accent)]"
+          >
+            <ExternalLink size={16} /> فتح ببرنامج آخر
+          </button>
+        )}
 
         {kind === "pdf" && <div ref={pdfPagesRef} aria-label="صفحات PDF" />}
 
-        {kind === "image" && imgUrl && (
-          <img src={imgUrl} alt={file.name} className="w-full rounded-2xl bg-[var(--surface)] object-contain shadow-sm" />
+        {kind === "image" && mediaUrl && (!isHugeImage || showHugeImage) && (
+          <img
+            src={mediaUrl}
+            alt={file.name}
+            loading="lazy"
+            decoding="async"
+            className="max-h-[70dvh] w-full rounded-2xl bg-[var(--surface)] object-contain shadow-sm"
+          />
         )}
-        {kind === "video" && imgUrl && (
-          <video src={imgUrl} controls className="w-full rounded-2xl bg-black shadow-sm" aria-label={file.name} />
+        {kind === "image" && isHugeImage && !showHugeImage && (
+          <div className="flex flex-col items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 py-10 text-center shadow-sm">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
+              <ImageIcon size={30} />
+            </span>
+            <p className="max-w-full truncate font-bold" dir="auto">{file.name}</p>
+            <p className="text-sm text-[var(--dim)]">{formatBytes(fileSize)} · صورة كبيرة، اضغط لعرضها</p>
+            <button
+              type="button"
+              onClick={() => setShowHugeImage(true)}
+              className="rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-[var(--on-accent)]"
+            >
+              عرض الصورة
+            </button>
+          </div>
         )}
-        {kind === "audio" && imgUrl && (
-          <audio src={imgUrl} controls className="w-full" aria-label={file.name} />
+
+        {kind === "video" && !playInline && (
+          <div className="overflow-hidden rounded-2xl bg-black shadow-sm">
+            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 px-4 text-center text-white">
+              <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/15">
+                <Film size={30} />
+              </span>
+              <p className="max-w-full truncate font-bold" dir="auto">{file.name}</p>
+              <p className="text-sm text-white/70">{formatBytes(fileSize)}</p>
+              {isLargeVideo && (
+                <p className="text-sm text-white/70">
+                  فيديو كبير، يُفضَّل تشغيله بمشغل الهاتف حتى لا يثقل التطبيق
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-center gap-2 bg-[var(--surface)] p-4">
+              {nativePath && (
+                <button
+                  type="button"
+                  onClick={() => void openWithNative()}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-[var(--on-accent)]"
+                >
+                  <ExternalLink size={16} /> تشغيل ببرنامج آخر
+                </button>
+              )}
+              {!isLargeVideo && (
+                <button
+                  type="button"
+                  onClick={() => setPlayInline(true)}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-5 py-2.5 font-bold shadow-sm ring-1 ring-[var(--border)]"
+                >
+                  <Play size={16} /> تشغيل هنا
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {kind === "video" && playInline && mediaUrl && (
+          <video
+            ref={(el) => { mediaRef.current = el; }}
+            src={mediaUrl}
+            controls
+            autoPlay
+            playsInline
+            preload="none"
+            className="aspect-video w-full rounded-2xl bg-black object-contain shadow-sm"
+            aria-label={file.name}
+          />
+        )}
+
+        {kind === "audio" && mediaUrl && (
+          <div className="flex flex-col items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 py-8 shadow-sm">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
+              <Music size={30} />
+            </span>
+            <audio
+              ref={(el) => { mediaRef.current = el; }}
+              src={mediaUrl}
+              controls
+              preload="none"
+              className="w-full max-w-full"
+              aria-label={file.name}
+            />
+            {nativePath && (
+              <button
+                type="button"
+                onClick={() => void openWithNative()}
+                className="flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-5 py-2.5 font-bold shadow-sm ring-1 ring-[var(--border)]"
+              >
+                <ExternalLink size={16} /> تشغيل ببرنامج آخر
+              </button>
+            )}
+          </div>
         )}
 
         {(kind === "excel" || kind === "csv") && sheets.length > 0 && (

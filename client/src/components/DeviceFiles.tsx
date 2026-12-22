@@ -1337,6 +1337,14 @@ export function DeviceFiles({
       actions.notify("هذا من آخر عرض محفوظ — اختر مجلده مجددًا لفتح الملف");
       return;
     }
+    // كل ملفات الهاتف تُفتح بتطبيقات الهاتف الأصلية (Intent) حتى يبقى
+    // التطبيق خفيفًا: لا نسخ في الذاكرة ولا معاينة ثقيلة داخل WebView
+    // (فيديو 700MB كان يجمّد التطبيق). المعاينة الداخلية تبقى لنتائج
+    // الأدوات و«ملفاتي» فقط.
+    if (entry.nativePath) {
+      void openWithNative(entry.nativePath);
+      return;
+    }
     void fileOf(entry)
       .then((file) => actions.openViewer({ name: entry.name, blob: file }))
       .catch(() => actions.notify("تعذّرت قراءة هذا الملف"));

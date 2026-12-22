@@ -1910,6 +1910,30 @@ const DICT: Record<string, [string, string, string]> = {
   "اختر صورًا من الجهاز": ["Choose images from the device", "Elige imágenes del dispositivo", "Choisissez des images de l'appareil"],
   "اختيار مجلد من الجهاز": ["Choose a folder from the device", "Elegir una carpeta del dispositivo", "Choisir un dossier de l'appareil"],
   "حفظ/مشاركة": ["Save / Share", "Guardar / Compartir", "Enregistrer / Partager"],
+  "تشغيل ببرنامج آخر": ["Play with another app", "Reproducir con otra app", "Lire avec une autre application"],
+  "تشغيل هنا": ["Play here", "Reproducir aquí", "Lire ici"],
+  "فيديو كبير، يُفضَّل تشغيله بمشغل الهاتف حتى لا يثقل التطبيق": [
+    "Large video — better played with the phone's player so the app stays light",
+    "Vídeo grande: mejor reproducirlo con el reproductor del teléfono para que la app no se ralentice",
+    "Grande vidéo : mieux vaut la lire avec le lecteur du téléphone pour garder l'application légère",
+  ],
+  "عرض الصورة": ["Show image", "Mostrar imagen", "Afficher l'image"],
+  "صورة كبيرة، اضغط لعرضها": ["Large image, tap to show it", "Imagen grande, toca para mostrarla", "Grande image, touchez pour l'afficher"],
+  "ملف كبير على الهاتف، افتحه ببرنامج آخر حتى لا يثقل التطبيق.": [
+    "Large file on the phone — open it with another app so this app stays light.",
+    "Archivo grande en el teléfono: ábrelo con otra app para que esta no se ralentice.",
+    "Gros fichier sur le téléphone : ouvrez-le avec une autre application pour garder celle-ci légère.",
+  ],
+  "تعذّر فتح الملف ببرنامج آخر على هذا الهاتف.": [
+    "Could not open the file with another app on this phone.",
+    "No se pudo abrir el archivo con otra app en este teléfono.",
+    "Impossible d'ouvrir le fichier avec une autre application sur ce téléphone.",
+  ],
+  "تعذّرت مشاركة الملف من هذا الهاتف.": [
+    "Could not share the file from this phone.",
+    "No se pudo compartir el archivo desde este teléfono.",
+    "Impossible de partager le fichier depuis ce téléphone.",
+  ],
 };
 
 // Sorted longest-first so full sentences beat their fragments.
