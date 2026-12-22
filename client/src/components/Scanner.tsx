@@ -26,6 +26,7 @@ import {
   Spinner,
   type AppActions,
 } from "./ui";
+import { SaveResult } from "./SaveResult";
 
 type FilterMode = "color" | "doc" | "bw";
 type ScanMode = "auto" | "doc" | "color" | "bw" | "id";
@@ -456,6 +457,7 @@ export function Scanner({
           </>
         )}
         <ResultList results={results} actions={actions} />
+        <SaveResult results={results} notify={actions.notify} />
       </main>
     </div>
   );

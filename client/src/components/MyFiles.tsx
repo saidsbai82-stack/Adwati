@@ -21,7 +21,7 @@ import {
   Video,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cachedDeviceFiles, cachedInventoryMeta } from "../lib/device";
 import {
   listLibrary,
@@ -31,7 +31,8 @@ import {
   saveToLibrary,
   type StoredFile,
 } from "../lib/store";
-import { downloadBlob, formatBytes, KIND_LABEL, relativeDate } from "../lib/util";
+import { formatBytes, KIND_LABEL, relativeDate } from "../lib/util";
+import { SaveResult } from "./SaveResult";
 import { StorageCard } from "./StorageCard";
 import { FileBadge, FileIcon, Spinner, type AppActions } from "./ui";
 
@@ -116,6 +117,13 @@ export function MyFiles({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  // الملف الذي لوحة «حفظ على الهاتف / مشاركة خارجيًا» مفتوحة له
+  const [saveTarget, setSaveTarget] = useState<StoredFile | null>(null);
+  // مصفوفة ثابتة حتى لا تُصفَّر حالة لوحة الحفظ عند كل إعادة رسم
+  const saveResults = useMemo(
+    () => (saveTarget ? [{ name: saveTarget.name, blob: saveTarget.blob }] : []),
+    [saveTarget],
+  );
   const [showSearch, setShowSearch] = useState(false);
   const [grid, setGrid] = useState(false);
   const addInput = useRef<HTMLInputElement>(null);
@@ -364,7 +372,7 @@ export function MyFiles({
 
       <ul className={grid ? "mt-3 grid grid-cols-2 gap-3 [&>*]:min-w-0" : "mt-1 max-w-full divide-y divide-[var(--border)]"} aria-label="قائمة ملفاتي">
         {visible.map((f) => (
-          <li key={f.id} className={grid ? "rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-sm" : "py-1"}>
+          <li key={f.id} className={grid ? `rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-sm ${saveTarget?.id === f.id ? "col-span-2" : ""}` : "py-1"}>
             <div className={`flex items-center gap-2.5 ${grid ? "flex-wrap" : ""}`}>
               {f.kind === "image" ? (
                 <ImageThumb file={f} />
@@ -394,8 +402,13 @@ export function MyFiles({
               </button>
               <button
                 type="button"
-                aria-label={`تنزيل ${f.name}`}
-                onClick={() => downloadBlob(f.blob, f.name)}
+                aria-label={`حفظ على الهاتف أو مشاركة خارجيًا: ${f.name}`}
+                aria-expanded={saveTarget?.id === f.id}
+                onClick={() => {
+                  setSaveTarget(saveTarget?.id === f.id ? null : f);
+                  setRenaming(null);
+                  setConfirmDelete(null);
+                }}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--accent)] transition active:scale-95"
               >
                 <Download size={18} />
@@ -407,6 +420,7 @@ export function MyFiles({
                   setRenaming(f.id);
                   setRenameValue(f.name);
                   setConfirmDelete(null);
+                  setSaveTarget(null);
                 }}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] transition active:scale-95"
               >
@@ -418,6 +432,7 @@ export function MyFiles({
                 onClick={() => {
                   setConfirmDelete(f.id);
                   setRenaming(null);
+                  setSaveTarget(null);
                 }}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-red-500 transition active:scale-95"
               >
@@ -477,6 +492,10 @@ export function MyFiles({
                   إلغاء
                 </button>
               </div>
+            )}
+            {saveTarget?.id === f.id && (
+              /* الملف في «ملفاتي» أصلًا؛ اللوحة للحفظ على الهاتف بمكان مختار أو المشاركة خارجيًا */
+              <SaveResult results={saveResults} notify={actions.notify} />
             )}
           </li>
         ))}

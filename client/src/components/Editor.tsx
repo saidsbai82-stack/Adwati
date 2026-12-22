@@ -20,8 +20,9 @@ import { useEffect, useRef, useState } from "react";
 import { htmlToDocx } from "../lib/docxgen";
 import { htmlToPdf } from "../lib/engines";
 import { saveToLibrary } from "../lib/store";
-import { downloadBlob, htmlToText } from "../lib/util";
+import { htmlToText, type NamedBlob } from "../lib/util";
 import { ErrorNote, ScreenHeader, type AppActions } from "./ui";
+import { SaveResult } from "./SaveResult";
 import { sanitizeHtml } from "../lib/sanitize";
 
 function ToolButton({
@@ -63,6 +64,7 @@ export function Editor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [color, setColor] = useState("#1d4ed8");
+  const [result, setResult] = useState<NamedBlob | null>(null);
 
   useEffect(() => {
     if (editorRef.current) {
@@ -100,8 +102,8 @@ export function Editor({
       const fileName = `${name}.${format}`;
       await saveToLibrary(fileName, blob);
       onSaved();
-      downloadBlob(blob, fileName);
-      actions.notify(`تم حفظ «${fileName}» في ملفاتي وبدأ التنزيل`);
+      setResult({ name: fileName, blob });
+      actions.notify(`تم حفظ «${fileName}» في «ملفاتي»`);
     } catch {
       setError("تعذّر حفظ المستند. حاول مجددًا.");
     } finally {
@@ -247,8 +249,9 @@ export function Editor({
           </button>
         </div>
         <p className="mt-3 text-center text-sm text-[var(--dim)]">
-          يُحفظ المستند في «ملفاتي» ويُنزَّل إلى جهازك.
+          يُحفظ المستند في «ملفاتي»، ويمكنك أيضًا حفظه على الهاتف في مكان تختاره أو مشاركته خارجيًا.
         </p>
+        {result && <SaveResult results={[result]} notify={actions.notify} />}
       </main>
     </div>
   );

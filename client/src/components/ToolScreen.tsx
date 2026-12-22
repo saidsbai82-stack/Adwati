@@ -31,7 +31,6 @@ import {
   slidesToHtml,
   workbookToPdf,
   wrapHtmlDocument,
-  zipResults,
   type ImageFormat,
   type PageOp,
   type PdfCompressLevel,
@@ -40,13 +39,7 @@ import { blocksToDocx, htmlToDocx, textToBlocks } from "../lib/docxgen";
 import { runOcr, type OcrLang } from "../lib/ocr";
 import { logConversion } from "../lib/prefs";
 import { saveToLibrary } from "../lib/store";
-import {
-  baseName,
-  downloadBlob,
-  formatBytes,
-  textToHtml,
-  type NamedBlob,
-} from "../lib/util";
+import { baseName, formatBytes, textToHtml, type NamedBlob } from "../lib/util";
 import {
   Badge,
   ErrorNote,
@@ -58,6 +51,7 @@ import {
   Spinner,
   type AppActions,
 } from "./ui";
+import { SaveResult } from "./SaveResult";
 
 interface Props {
   tool: ToolDef;
@@ -380,18 +374,7 @@ function ConvertTool({ tool, preset, actions, onSaved }: Props) {
         )}
 
         <ResultList results={results} actions={actions} />
-        {results.length > 1 && (
-          <button
-            type="button"
-            className="mt-3 w-full rounded-[16px] border border-[var(--border)] bg-[var(--surface)] py-3.5 font-extrabold shadow-sm"
-            onClick={async () => {
-              const zip = await zipResults(results, `${tool.id}-results.zip`);
-              downloadBlob(zip.blob, zip.name);
-            }}
-          >
-            تنزيل الكل في ملف ZIP ({results.length})
-          </button>
-        )}
+        <SaveResult results={results} notify={actions.notify} zipName={`${tool.id}-results.zip`} />
         {(tool.id === "compress-images" || tool.id === "pdf-compress") && results.length > 0 && (
           <p className="mt-3 text-center text-sm text-[var(--dim)]">
             الحجم قبل: {formatBytes(files.reduce((s, f) => s + f.blob.size, 0))} ← بعد:{" "}
@@ -657,6 +640,7 @@ function PagesTool({ tool, preset, actions, onSaved }: Props) {
               </div>
             )}
             <ResultList results={results} actions={actions} />
+            <SaveResult results={results} notify={actions.notify} />
           </>
         )}
       </main>
@@ -675,6 +659,7 @@ function OcrTool({ tool, preset, actions, onSaved }: Props) {
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
+  const [saved, setSaved] = useState<NamedBlob | null>(null);
 
   useEffect(() => {
     if (!file) {
@@ -722,8 +707,8 @@ function OcrTool({ tool, preset, actions, onSaved }: Props) {
       : new Blob([text], { type: "text/plain;charset=utf-8" });
     await saveToLibrary(name, blob);
     onSaved();
-    downloadBlob(blob, name);
-    actions.notify("تم الحفظ في «ملفاتي» وبدأ التنزيل");
+    setSaved({ name, blob });
+    actions.notify("تم الحفظ في «ملفاتي»");
   };
 
   return (
@@ -806,6 +791,7 @@ function OcrTool({ tool, preset, actions, onSaved }: Props) {
                     حفظ Word
                   </button>
                 </div>
+                {saved && <SaveResult results={[saved]} notify={actions.notify} />}
               </section>
             )}
           </>

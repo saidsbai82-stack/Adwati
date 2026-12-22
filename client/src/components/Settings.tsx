@@ -1,8 +1,7 @@
-// الإعدادات — language, dark mode, notifications, storage, backup, cache,
+// الإعدادات — language, dark mode, storage, backup, cache,
 // app lock, privacy, rating, about. Every row does something real on-device.
 
 import {
-  Bell,
   ChevronLeft,
   CloudUpload,
   Fingerprint,
@@ -91,9 +90,6 @@ export function Settings({
   const prefs = usePrefs();
   const [dialog, setDialog] = useState<DialogId>(null);
   const [files, setFiles] = useState<StoredFile[]>([]);
-  const [notifPerm, setNotifPerm] = useState<string>(
-    typeof Notification !== "undefined" ? Notification.permission : "unsupported",
-  );
   const [cacheSize, setCacheSize] = useState<number | null>(null);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
@@ -119,25 +115,6 @@ export function Settings({
 
   const dark = effectiveDark(prefs.theme);
   const totalSize = files.reduce((s, f) => s + f.size, 0);
-
-  const toggleNotifications = async (on: boolean) => {
-    if (typeof Notification === "undefined") {
-      actions.notify("الإشعارات غير مدعومة في هذا المتصفح");
-      return;
-    }
-    if (!on) {
-      actions.notify("لإيقاف الإشعارات، عطّلها من إعدادات المتصفح لهذا الموقع");
-      return;
-    }
-    const perm = await Notification.requestPermission();
-    setNotifPerm(perm);
-    if (perm === "granted") {
-      new Notification("أدواتي", { body: "الإشعارات مفعّلة. سنعلمك عند اكتمال العمليات الطويلة." });
-      actions.notify("تم تفعيل الإشعارات");
-    } else {
-      actions.notify("لم يتم منح إذن الإشعارات");
-    }
-  };
 
   const exportBackup = async () => {
     if (files.length === 0) {
@@ -257,26 +234,6 @@ export function Settings({
               label="الوضع الداكن"
               checked={dark}
               onChange={(on) => setPrefs({ theme: on ? "dark" : "light" })}
-            />
-          }
-        />
-        <Row
-          icon={Bell}
-          label="الإشعارات"
-          sub={
-            notifPerm === "granted"
-              ? "مفعّلة"
-              : notifPerm === "denied"
-                ? "محظورة من المتصفح"
-                : notifPerm === "unsupported"
-                  ? "غير مدعومة هنا"
-                  : "غير مفعّلة"
-          }
-          trailing={
-            <ToggleSwitch
-              label="الإشعارات"
-              checked={notifPerm === "granted"}
-              onChange={toggleNotifications}
             />
           }
         />

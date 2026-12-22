@@ -1,5 +1,5 @@
-import { Download, PenLine, Pencil } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { PenLine, Pencil, Share2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   docxToHtml,
   extractPdfText,
@@ -10,14 +10,9 @@ import {
   slidesToHtml,
   type SheetData,
 } from "../lib/engines";
-import {
-  baseName,
-  downloadBlob,
-  formatBytes,
-  kindOf,
-  textToHtml,
-  type NamedBlob,
-} from "../lib/util";
+import { saveToLibrary } from "../lib/store";
+import { baseName, formatBytes, kindOf, textToHtml, type NamedBlob } from "../lib/util";
+import { SaveResult } from "./SaveResult";
 import { ErrorNote, FileBadge, ScreenHeader, Spinner, type AppActions } from "./ui";
 import { sanitizeHtml } from "../lib/sanitize";
 
@@ -53,7 +48,10 @@ export function Viewer({
   const [activeSheet, setActiveSheet] = useState(0);
   const [imgUrl, setImgUrl] = useState("");
   const [pageCount, setPageCount] = useState(0);
+  const [showSave, setShowSave] = useState(false);
   const pdfPagesRef = useRef<HTMLDivElement>(null);
+  // مصفوفة ثابتة حتى لا تُصفَّر حالة لوحة الحفظ عند كل إعادة رسم
+  const saveResults = useMemo(() => [file], [file]);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +59,7 @@ export function Viewer({
     setError("");
     setHtml("");
     setSheets([]);
+    setShowSave(false);
     (async () => {
       try {
         if (kind === "pdf") {
@@ -98,7 +97,7 @@ export function Viewer({
         } else if (kind === "html") {
           setHtml(await file.blob.text());
         } else {
-          setError("لا يمكن معاينة هذه الصيغة هنا، لكن يمكنك تنزيل الملف.");
+          setError("لا يمكن معاينة هذه الصيغة هنا، لكن يمكنك حفظه على الهاتف أو مشاركته خارجيًا.");
         }
       } catch {
         if (!cancelled) setError("تعذّرت معاينة هذا الملف. قد تكون الصيغة غير مدعومة أو الملف تالفًا.");
@@ -145,12 +144,13 @@ export function Viewer({
         right={
           <button
             type="button"
-            aria-label="تنزيل الملف"
-            onClick={() => downloadBlob(file.blob, file.name)}
-            className="flex h-10 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)]"
+            aria-label="حفظ على الهاتف أو مشاركة خارجيًا"
+            aria-expanded={showSave}
+            onClick={() => setShowSave(!showSave)}
+            className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-sm font-bold text-[var(--on-accent)]"
           >
-            <Download size={17} />
-            تنزيل
+            <Share2 size={16} />
+            حفظ/مشاركة
           </button>
         }
       />
@@ -186,6 +186,20 @@ export function Viewer({
             </button>
           ))}
         </div>
+
+        {showSave && (
+          <div className="mb-4">
+            {/* الملف قد لا يكون في «ملفاتي» (من الهاتف مثلًا)، لذا زر حفظها فيها مفعّل */}
+            <SaveResult
+              results={saveResults}
+              notify={actions.notify}
+              savedInLibrary={false}
+              onSaveToLibrary={async () => {
+                await saveToLibrary(file.name, file.blob);
+              }}
+            />
+          </div>
+        )}
 
         {loading && <Spinner label="جارٍ فتح الملف…" />}
         <ErrorNote message={error} />

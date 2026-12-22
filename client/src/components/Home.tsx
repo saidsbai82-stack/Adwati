@@ -3,7 +3,6 @@
 
 import {
   ArrowLeftRight,
-  Bell,
   ChevronLeft,
   HardDrive,
   FileDown,
@@ -166,15 +165,6 @@ export function Home({ actions }: { actions: AppActions; recent: string[] }) {
           className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] transition active:scale-95"
         >
           <Globe size={23} strokeWidth={1.9} />
-        </button>
-        <button
-          type="button"
-          onClick={actions.openSettings}
-          aria-label="الإشعارات"
-          className="relative flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] transition active:scale-95"
-        >
-          <Bell size={23} strokeWidth={1.9} />
-          <span aria-hidden className="absolute end-2 top-2 h-2 w-2 rounded-full bg-[#ef4444]" />
         </button>
       </div>
 

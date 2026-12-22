@@ -1,11 +1,12 @@
 // ملفات الجهاز — مستكشف ملفات «أدواتي» كما في صورة المستخدم:
-// ترويسة بالحساب وبحث وخيارات، «بطاقة مساحة التخزين» بدائرة ملوّنة
-// (بنفسجي/برتقالي/سماوي) ونسب حقيقية من حجم الملفات الممنوحة وزر
-// «إدارة التخزين»، «الأقسام الرئيسية» بطاقات بيضاء في 3 أعمدة بعدّادات
-// حقيقية، «تصفح المجلدات» بمسار تنقل وفلاتر (الكل/ملفات كبيرة/مجلدات)
-// وفرز وقائمة مجلدات وملفات بقائمة ثلاث نقاط، وزر عائم «جديد»، ثم
-// «إحصائيات الجهاز» في نفس الشاشة: التوزيع حسب النوع، «تنظيف ذكي»
-// (المكررة بنفس الاسم والحجم + الكبيرة)، أكبر المجلدات والملفات.
+// ترويسة بالحساب وبحث وخيارات، «الأقسام الرئيسية» بطاقات بيضاء في
+// 3 أعمدة بعدّادات حقيقية، «تصفح المجلدات» بمسار تنقل وفلاتر
+// (الكل/ملفات كبيرة/مجلدات) وفرز وقائمة مجلدات وملفات بقائمة ثلاث
+// نقاط، وزر عائم «جديد»، ثم «إحصائيات الجهاز» في نفس الشاشة:
+// التوزيع حسب النوع، «تنظيف ذكي» (المكررة بنفس الاسم والحجم مع
+// حذف النسخ الزائدة + الكبيرة)، أكبر المجلدات والملفات.
+// القوائم الطويلة تُعرض على دفعات («عرض المزيد») حتى لا تثقل الشاشة
+// مع عشرات آلاف الملفات.
 // المتصفح يطلب إذن المستخدم أولًا: يختار مجلدًا أو ملفات، فيفحص
 // التطبيق ما مُنح الوصول إليه فقط، على الجهاز، دون أي رفع.
 
@@ -80,7 +81,14 @@ import {
   type FsDirHandle,
   type FsFileHandle,
 } from "../lib/device";
-import { DeviceStorage, forgetScan, isNativeAndroid, nativeUrl, scanPhone } from "../lib/native";
+import {
+  DeviceStorage,
+  forgetScan,
+  isNativeAndroid,
+  nativeUrl,
+  scanPhone,
+  type NativeScan,
+} from "../lib/native";
 import { listLibrary, listTrash, saveToLibrary } from "../lib/store";
 import { extOf, kindOf, relativeDate, type FileKind } from "../lib/util";
 import { ErrorNote, PrimaryButton, Spinner, type AppActions } from "./ui";
@@ -114,6 +122,16 @@ interface FolderNode {
   latest: number;
   /** الحجم الكلي لملفات المجلد بما فيه الفرعي */
   size: number;
+  /** عدد ملفات المجلد بما فيه الفرعي (يُحسب مرة عند بناء الفهرس) */
+  fileCount: number;
+}
+
+/** مجموعة ملفات مكررة: نفس الاسم والحجم، أول نسخة هي التي تبقى */
+interface DuplicateGroup {
+  key: string;
+  name: string;
+  size: number;
+  copies: IndexedFile[];
 }
 
 interface Index {
@@ -128,6 +146,10 @@ interface Index {
 const MAX_FILES = isNativeAndroid ? 40000 : 20000;
 const LARGE_BYTES = 10 * 1024 * 1024;
 const RECENT_LIMIT = 100;
+/** عدد الصفوف المعروضة دفعة واحدة في القوائم الطويلة */
+const PAGE_SIZE = 80;
+/** عدد مجموعات المكررة المعروضة دفعة واحدة */
+const DUP_PAGE = 20;
 
 async function scanDirectory(dir: FsDirHandle): Promise<Index> {
   const files: IndexedFile[] = [];
@@ -198,6 +220,7 @@ function buildIndex(
     itemCount: 0,
     latest: 0,
     size: 0,
+    fileCount: 0,
   };
   const byPath = new Map<string, FolderNode>([["", root]]);
   const ensureFolder = (path: string): FolderNode => {
@@ -213,6 +236,7 @@ function buildIndex(
       itemCount: 0,
       latest: 0,
       size: 0,
+      fileCount: 0,
     };
     parent.children.push(node);
     byPath.set(path, node);
@@ -225,27 +249,37 @@ function buildIndex(
   for (const file of files) {
     ensureFolder(file.dir).files.push(file);
   }
-  const finish = (node: FolderNode): { latest: number; size: number } => {
+  const finish = (node: FolderNode): { latest: number; size: number; fileCount: number } => {
     node.children.sort((a, b) => a.name.localeCompare(b.name));
     node.itemCount = node.children.length + node.files.length;
     let latest = node.files.reduce((max, f) => Math.max(max, f.modified), 0);
     let size = node.files.reduce((sum, f) => sum + f.size, 0);
+    let fileCount = node.files.length;
     for (const child of node.children) {
       const sub = finish(child);
       latest = Math.max(latest, sub.latest);
       size += sub.size;
+      fileCount += sub.fileCount;
     }
     node.latest = latest;
     node.size = size;
-    return { latest, size };
+    node.fileCount = fileCount;
+    return { latest, size, fileCount };
   };
   finish(root);
   return { rootName, roots, files, root, truncated };
 }
 
+/**
+ * آخر فهرس مبني من فحص الهاتف: عند الرجوع إلى الشاشة يعيد scanPhone
+ * نفس الفحص من الذاكرة، فنعيد نفس الفهرس دون إعادة بنائه من الصفر.
+ */
+let cachedNativeIndex: { scan: NativeScan; index: Index } | null = null;
+
 /** فحص تخزين الهاتف كله عبر الإضافة الأصلية. */
 async function scanNative(fresh: boolean): Promise<Index> {
   const scan = await scanPhone(MAX_FILES, fresh);
+  if (cachedNativeIndex && cachedNativeIndex.scan === scan) return cachedNativeIndex.index;
   const files: IndexedFile[] = scan.files.map((f) => {
     const slash = f.path.lastIndexOf("/");
     return {
@@ -258,7 +292,9 @@ async function scanNative(fresh: boolean): Promise<Index> {
       nativePath: `${scan.root}/${f.path}`,
     };
   });
-  return buildIndex("الهاتف", files, scan.truncated, scan.folders);
+  const built = buildIndex("الهاتف", files, scan.truncated, scan.folders);
+  cachedNativeIndex = { scan, index: built };
+  return built;
 }
 
 /** دمج مجلد جديد في العرض الحالي: كل جذر يصبح مجلدًا أعلى باسمه. */
@@ -381,51 +417,51 @@ function loadFavorites(): Set<string> {
 
 const favoriteId = (f: IndexedFile) => `${f.name}|${f.size}|${f.modified}`;
 
-function inCategory(id: CategoryId, f: IndexedFile, rootName: string, favorites: Set<string>): boolean {
+/**
+ * كل أقسام ملف واحد في مرور واحد: النوع والمسار يُحسبان مرة واحدة،
+ * بدل إعادة حسابهما لكل قسم عند عدّ عشرات آلاف الملفات.
+ */
+function categoriesOf(
+  f: IndexedFile,
+  rootName: string,
+  favorites: Set<string>,
+): CategoryId[] {
   const kind = kindOf(f.name, f.type);
-  const path = `${rootName}/${f.dir}`.toLowerCase();
-  const segments = path.split("/");
+  const segments = `${rootName}/${f.dir}`.toLowerCase().split("/");
   const has = (...words: string[]) => words.some((w) => segments.some((s) => s.includes(w)));
-  switch (id) {
-    case "documents":
-      return ["word", "excel", "ppt", "text", "csv", "html"].includes(kind);
-    case "pdf":
-      return kind === "pdf";
-    case "images":
-      return kind === "image";
-    case "videos":
-      return kind === "video";
-    case "music":
-      return kind === "audio";
-    case "archives":
-      return kind === "archive";
-    case "apks":
-      return extOf(f.name) === "apk";
-    case "downloads":
-      return has("download", "تنزيلات", "téléchargement", "telechargement");
-    case "favorites":
-      return favorites.has(favoriteId(f));
-    case "recent":
-      return false; // تُحسب كأحدث ملفات في categoryList
-    case "screenshots":
-      return (
-        has("screenshot", "capture", "لقطات") || f.name.toLowerCase().startsWith("screenshot")
-      );
-    case "camera":
-      return has("dcim", "camera", "appareil", "الكاميرا");
-    case "recorder":
-      return (
-        kind === "audio" &&
-        (has("record", "voice", "مسجل", "تسجيل", "magnétophone", "magnetophone") ||
-          /^(rec|voice)/i.test(f.name))
-      );
-    case "facebook":
-      return has("facebook") || /^fb_/i.test(f.name);
-    case "instagram":
-      return has("instagram");
-    case "telegram":
-      return has("telegram");
-  }
+  const ids: CategoryId[] = [];
+  if (["word", "excel", "ppt", "text", "csv", "html"].includes(kind)) ids.push("documents");
+  if (kind === "pdf") ids.push("pdf");
+  if (kind === "image") ids.push("images");
+  if (kind === "video") ids.push("videos");
+  if (kind === "audio") ids.push("music");
+  if (kind === "archive") ids.push("archives");
+  if (extOf(f.name) === "apk") ids.push("apks");
+  if (has("download", "تنزيلات", "téléchargement", "telechargement")) ids.push("downloads");
+  if (favorites.has(favoriteId(f))) ids.push("favorites");
+  // "recent" لا تُحسب هنا: هي أحدث ملفات وتُحسب في categoryList
+  if (has("screenshot", "capture", "لقطات") || f.name.toLowerCase().startsWith("screenshot"))
+    ids.push("screenshots");
+  if (has("dcim", "camera", "appareil", "الكاميرا")) ids.push("camera");
+  if (
+    kind === "audio" &&
+    (has("record", "voice", "مسجل", "تسجيل", "magnétophone", "magnetophone") ||
+      /^(rec|voice)/i.test(f.name))
+  )
+    ids.push("recorder");
+  if (has("facebook") || /^fb_/i.test(f.name)) ids.push("facebook");
+  if (has("instagram")) ids.push("instagram");
+  if (has("telegram")) ids.push("telegram");
+  return ids;
+}
+
+function inCategory(
+  id: CategoryId,
+  f: IndexedFile,
+  rootName: string,
+  favorites: Set<string>,
+): boolean {
+  return categoriesOf(f, rootName, favorites).includes(id);
 }
 
 function itemsLabel(n: number): string {
@@ -572,76 +608,6 @@ function CategoryCard({
   );
 }
 
-interface DonutGroup {
-  label: string;
-  color: string;
-  size: number;
-}
-
-/** دائرة النسب الملوّنة في بطاقة التخزين: حصص الأنواع من الحجم الكلي. */
-function StorageDonut({ groups, total }: { groups: DonutGroup[]; total: number }) {
-  const r = 38;
-  const c = 2 * Math.PI * r;
-  let acc = 0;
-  const segments = groups
-    .filter((g) => g.size > 0 && total > 0)
-    .map((g) => {
-      const len = (g.size / total) * c;
-      const seg = { ...g, len, offset: acc };
-      acc += len;
-      return seg;
-    });
-  const center = compactSize(total);
-  return (
-    <div
-      className="relative h-[92px] w-[92px] shrink-0"
-      role="img"
-      aria-label={
-        total > 0
-          ? groups
-              .filter((g) => g.size > 0)
-              .map((g) => `${g.label} ${Math.round((g.size / total) * 100)}%`)
-              .join("، ")
-          : "لا ملفات مفحوصة بعد"
-      }
-    >
-      <svg width="92" height="92" viewBox="0 0 92 92" className="-rotate-90" aria-hidden>
-        <circle
-          cx="46"
-          cy="46"
-          r={r}
-          fill="none"
-          strokeWidth="11"
-          className="stroke-[#d7deee] dark:stroke-[var(--surface)]"
-        />
-        {segments.map((s) => (
-          <circle
-            key={s.label}
-            cx="46"
-            cy="46"
-            r={r}
-            fill="none"
-            stroke={s.color}
-            strokeWidth="11"
-            strokeDasharray={`${Math.max(0, s.len - 2)} ${c - Math.max(0, s.len - 2)}`}
-            strokeDashoffset={-s.offset}
-          />
-        ))}
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center" aria-hidden>
-        {total > 0 ? (
-          <>
-            <span className="text-[19px] font-black leading-none">{center.value}</span>
-            <span className="mt-0.5 text-[10.5px] font-bold text-[var(--dim)]">{center.unit}</span>
-          </>
-        ) : (
-          <span className="text-[19px] font-black leading-none text-[var(--dim)]">—</span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // الشاشة
 // ---------------------------------------------------------------------------
@@ -696,6 +662,30 @@ export function DeviceFiles({
     setSelected(new Set());
     setSelectMode(false);
   }, []);
+  /**
+   * حد العرض لكل قائمة طويلة (تصفح/قسم/بحث/كبيرة): تُعرض PAGE_SIZE
+   * صفًا ثم «عرض المزيد». يُعاد ضبطه عند تغير المسار/القسم/البحث/الفرز.
+   */
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const resetLimits = useCallback(
+    () => setLimits((prev) => (Object.keys(prev).length ? {} : prev)),
+    [],
+  );
+  const limitFor = (key: string): number => limits[key] ?? PAGE_SIZE;
+  const showMore = (key: string) =>
+    setLimits((prev) => ({ ...prev, [key]: (prev[key] ?? PAGE_SIZE) + PAGE_SIZE }));
+  /** تنظيف المكررة: النسخ المحددة للحذف (بمعرف الملف) وعدد المجموعات المعروضة */
+  const [dupSelected, setDupSelected] = useState<Set<string>>(new Set());
+  const [dupLimit, setDupLimit] = useState(DUP_PAGE);
+  /** تأكيد حذف مكررة: الملفات وحجمها الكلي قبل أي حذف */
+  const [dupConfirm, setDupConfirm] = useState<{
+    label: string;
+    files: IndexedFile[];
+    size: number;
+    /** اختيرت كل نسخ مجموعة ما، فلن تبقى منها نسخة */
+    allCopies: boolean;
+  } | null>(null);
+  const [dupBusy, setDupBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(() => loadFavorites());
   const [remembered, setRemembered] = useState<FsDirHandle | null>(null);
@@ -732,6 +722,10 @@ export function DeviceFiles({
       setIndex(next);
       setMetaOnly(fromMeta);
       clearSelection();
+      resetLimits();
+      setDupSelected(new Set());
+      setDupLimit(DUP_PAGE);
+      setDupConfirm(null);
       setQuery("");
       setSearchOpen(false);
       setGrantSheet(null);
@@ -741,8 +735,8 @@ export function DeviceFiles({
       setRowMenu(null);
       setFilter("all");
       setRestoredAt(restored);
-      if (restored === null) {
-        // عرض جديد: بياناته الوصفية تُحفظ دائمًا لتبقى العدّادات
+      if (restored === null && !isNativeAndroid) {
+        // عرض جديد في المتصفح: بياناته الوصفية تُحفظ دائمًا لتبقى العدّادات
         // والإحصائيات حقيقية عند الرجوع، ونسخ الملفات نفسها تُحفظ
         // فقط إن صغُر مجموعها (وإلا فلا نسخ ضخمة داخل التطبيق).
         const total = next.files.reduce((sum, f) => sum + f.size, 0);
@@ -778,11 +772,11 @@ export function DeviceFiles({
           onSaved();
         };
         void persist();
-        if (merging) {
-          actions.notify(
-            `أُضيف إلى العرض: الآن ${next.files.length.toLocaleString("en-US")} ملف من ${next.roots.length} مجلدات`,
-          );
-        }
+      }
+      if (restored === null && merging) {
+        actions.notify(
+          `أُضيف إلى العرض: الآن ${next.files.length.toLocaleString("en-US")} ملف من ${next.roots.length} مجلدات`,
+        );
       }
       const pending = pendingCategory.current;
       pendingCategory.current = null;
@@ -794,7 +788,7 @@ export function DeviceFiles({
       }
       setView({ kind: "home" });
     },
-    [actions, onSaved, clearSelection],
+    [actions, onSaved, clearSelection, resetLimits],
   );
 
   /** نافذة طلب الإذن داخل تطبيق أندرويد */
@@ -833,7 +827,7 @@ export function DeviceFiles({
     [adopt],
   );
 
-  const grantAndScan = async () => {
+  const grantAndScan = async (fresh = true) => {
     setAskAccess(false);
     setGrantSheet(null);
     setNewSheet(false);
@@ -842,7 +836,9 @@ export function DeviceFiles({
     setMenu("none");
     try {
       const { granted } = await DeviceStorage.requestAccess();
-      if (granted) await loadPhone(true);
+      // fresh=false عند الدخول العادي: يُستعمل آخر فحص من الذاكرة إن وُجد،
+      // ولا يُعاد فحص الهاتف كله إلا بزر «تحديث» أو بعد تغيير على الهاتف.
+      if (granted) await loadPhone(fresh);
       else setError("لم يُمنح الإذن. فعّل «السماح بالوصول إلى كل الملفات» لتظهر ملفاتك.");
     } catch {
       setError("تعذّر طلب الإذن على هذا الهاتف.");
@@ -851,7 +847,7 @@ export function DeviceFiles({
 
   // على الهاتف لا توجد مجلدات للاختيار: كل أزرار الاختيار تطلب الإذن ثم تفحص
   useEffect(() => {
-    if (isNativeAndroid && (deviceSheet || grantSheet)) void grantAndScan();
+    if (isNativeAndroid && (deviceSheet || grantSheet)) void grantAndScan(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceSheet, grantSheet]);
 
@@ -1005,10 +1001,11 @@ export function DeviceFiles({
   const goHomeView = useCallback(() => {
     pendingCategory.current = null;
     clearSelection();
+    resetLimits();
     setRowMenu(null);
     setFilter("all");
     setView({ kind: "home" });
-  }, []);
+  }, [clearSelection, resetLimits]);
 
   const openCategory = (id: CategoryId) => {
     if (!index) {
@@ -1020,6 +1017,7 @@ export function DeviceFiles({
       return;
     }
     clearSelection();
+    resetLimits();
     setRowMenu(null);
     setFilter("all");
     setView({ kind: "category", id });
@@ -1027,6 +1025,7 @@ export function DeviceFiles({
 
   const openFolder = (path: string) => {
     clearSelection();
+    resetLimits();
     setRowMenu(null);
     setFilter("all");
     setView(path ? { kind: "folder", path } : { kind: "home" });
@@ -1058,18 +1057,28 @@ export function DeviceFiles({
     [index, favorites],
   );
 
+  // عدّادات الأقسام وأحجامها في مرور واحد على الملفات (لا مرور لكل قسم)
   const { counts, sizes } = useMemo(() => {
     const counts = new Map<CategoryId, number>();
     const sizes = new Map<CategoryId, number>();
     if (index) {
-      for (const c of ALL_CATEGORIES) {
-        const list = categoryList(c.id);
-        counts.set(c.id, list.length);
-        sizes.set(c.id, list.reduce((sum, f) => sum + f.size, 0));
+      for (const f of index.files) {
+        for (const id of categoriesOf(f, index.rootName, favorites)) {
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+          sizes.set(id, (sizes.get(id) ?? 0) + f.size);
+        }
       }
+      const recent = [...index.files]
+        .sort((a, b) => b.modified - a.modified)
+        .slice(0, RECENT_LIMIT);
+      counts.set("recent", recent.length);
+      sizes.set(
+        "recent",
+        recent.reduce((sum, f) => sum + f.size, 0),
+      );
     }
     return { counts, sizes };
-  }, [index, categoryList]);
+  }, [index, favorites]);
 
   const sortFiles = useCallback(
     (list: IndexedFile[]) => {
@@ -1102,40 +1111,45 @@ export function DeviceFiles({
 
   const browsePath = view.kind === "folder" ? view.path : "";
   const browseFolder = index ? folderAt(index.root, browsePath) : null;
-  const categoryFiles =
-    index && view.kind === "category" ? sortFiles(categoryList(view.id)) : [];
+  // قوائم العرض محسوبة مرة عند تغيرها، لا فرز/تصفية في كل render
+  const categoryFiles = useMemo(
+    () => (index && view.kind === "category" ? sortFiles(categoryList(view.id)) : []),
+    [index, view, sortFiles, categoryList],
+  );
+  const sortedBrowseFolders = useMemo(
+    () => (browseFolder ? sortFolders(browseFolder.children) : []),
+    [browseFolder, sortFolders],
+  );
+  const sortedBrowseFiles = useMemo(
+    () => (browseFolder ? sortFiles(browseFolder.files) : []),
+    [browseFolder, sortFiles],
+  );
+  const largeFiles = useMemo(() => {
+    if (!index || filter !== "large") return [];
+    return index.files
+      .filter(
+        (f) =>
+          f.size >= LARGE_BYTES &&
+          (!browsePath || f.dir === browsePath || f.dir.startsWith(`${browsePath}/`)),
+      )
+      .sort((a, b) => b.size - a.size);
+  }, [index, filter, browsePath]);
 
   const totalSize = index?.root.size ?? 0;
-  const donutGroups = useMemo<DonutGroup[]>(() => {
-    const groups: DonutGroup[] = [
-      { label: "الصور", color: "#7c3aed", size: 0 },
-      { label: "الفيديوهات", color: "#f59e0b", size: 0 },
-      { label: "الصوتيات", color: "#06b6d4", size: 0 },
-      { label: "المستندات", color: "#2563eb", size: 0 },
-      { label: "أخرى", color: "#cbd5e1", size: 0 },
-    ];
-    if (!index) return groups;
-    for (const f of index.files) {
-      const kind = kindOf(f.name, f.type);
-      const i =
-        kind === "image"
-          ? 0
-          : kind === "video"
-            ? 1
-            : kind === "audio"
-              ? 2
-              : ["pdf", "word", "excel", "ppt", "text", "csv", "html"].includes(kind)
-                ? 3
-                : 4;
-      const g = groups[i];
-      if (g) g.size += f.size;
-    }
-    return groups;
-  }, [index]);
 
 
   // ------------------------------------------- إحصائيات محتويات الجهاز
   const stats = useMemo(() => {
+    const TYPE_INDEX: Record<string, number> = {
+      images: 0,
+      videos: 1,
+      audio: 2,
+      documents: 3,
+      pdf: 4,
+      archives: 5,
+      apks: 6,
+      other: 7,
+    };
     const types = [
       { id: "images", label: "الصور", color: "#7c3aed", count: 0, size: 0 },
       { id: "videos", label: "الفيديوهات", color: "#f59e0b", count: 0, size: 0 },
@@ -1154,7 +1168,7 @@ export function DeviceFiles({
         largest: [] as IndexedFile[],
         newest: [] as IndexedFile[],
         oldest: [] as IndexedFile[],
-        duplicates: [] as { name: string; size: number; copies: number; dirs: string[] }[],
+        duplicates: [] as DuplicateGroup[],
         duplicateCopies: 0,
         duplicateWasted: 0,
         largeCount: 0,
@@ -1179,7 +1193,7 @@ export function DeviceFiles({
                     : kind === "archive"
                       ? "archives"
                       : "other";
-      const group = types.find((t) => t.id === id);
+      const group = types[TYPE_INDEX[id] ?? 7];
       if (group) {
         group.count += 1;
         group.size += f.size;
@@ -1204,32 +1218,31 @@ export function DeviceFiles({
       if (group) group.push(f);
       else byKey.set(key, [f]);
     }
-    const duplicateGroups = [...byKey.values()]
-      .filter((g) => g.length > 1)
-      .sort((a, b) => (b.length - 1) * (b[0]?.size ?? 0) - (a.length - 1) * (a[0]?.size ?? 0));
+    // كل المجموعات (لا أمثلة فقط) لأداة التنظيف؛ أول نسخة هي التي تبقى:
+    // الأقصر مسارًا ثم الأقدم، وباقي النسخ زائدة قابلة للحذف.
+    const duplicateGroups: DuplicateGroup[] = [...byKey.entries()]
+      .filter(([, g]) => g.length > 1)
+      .map(([key, g]) => {
+        const copies = [...g].sort(
+          (a, b) => a.dir.length - b.dir.length || a.modified - b.modified,
+        );
+        const first = copies[0] as IndexedFile;
+        return { key, name: first.name, size: first.size, copies };
+      })
+      .sort((a, b) => (b.copies.length - 1) * b.size - (a.copies.length - 1) * a.size);
     const large = index.files.filter((f) => f.size >= LARGE_BYTES);
+    const byDateDesc = [...dated].sort((a, b) => b.modified - a.modified);
     return {
       types,
       folders: folders.slice(0, 10),
       folderCount: folders.length,
       largest: [...index.files].sort((a, b) => b.size - a.size).slice(0, 10),
-      newest: [...dated].sort((a, b) => b.modified - a.modified).slice(0, 5),
-      oldest: [...dated].sort((a, b) => a.modified - b.modified).slice(0, 5),
-      duplicates: duplicateGroups.slice(0, 5).flatMap((g) => {
-        const first = g[0];
-        if (!first) return [];
-        return [
-          {
-            name: first.name,
-            size: first.size,
-            copies: g.length,
-            dirs: g.map((f) => f.dir || index.rootName),
-          },
-        ];
-      }),
-      duplicateCopies: duplicateGroups.reduce((sum, g) => sum + g.length - 1, 0),
+      newest: byDateDesc.slice(0, 5),
+      oldest: byDateDesc.slice(-5).reverse(),
+      duplicates: duplicateGroups,
+      duplicateCopies: duplicateGroups.reduce((sum, g) => sum + g.copies.length - 1, 0),
       duplicateWasted: duplicateGroups.reduce(
-        (sum, g) => sum + (g.length - 1) * (g[0]?.size ?? 0),
+        (sum, g) => sum + (g.copies.length - 1) * g.size,
         0,
       ),
       largeCount: large.length,
@@ -1258,6 +1271,7 @@ export function DeviceFiles({
     if (view.kind === "folder" && view.path.includes("/")) {
       setView({ kind: "folder", path: view.path.slice(0, view.path.lastIndexOf("/")) });
       clearSelection();
+      resetLimits();
       setFilter("all");
       return;
     }
@@ -1329,11 +1343,12 @@ export function DeviceFiles({
   };
 
   // --------------------------------------- عمليات مدير الملفات (أندرويد)
-  const nativeRoot = (): string => {
+  const nativeRootPath = useMemo(() => {
     const any = index?.files.find((f) => f.nativePath);
     if (!any?.nativePath) return "";
     return any.nativePath.slice(0, any.nativePath.length - any.id.length - 1);
-  };
+  }, [index]);
+  const nativeRoot = (): string => nativeRootPath;
 
   const folderNativePath = (path: string): string => {
     const rootPath = nativeRoot();
@@ -1492,23 +1507,21 @@ export function DeviceFiles({
 
   const justLongPressed = () => Date.now() - longPressedAt.current < 700;
 
-  /** مفاتيح العناصر الظاهرة الآن (لتحديد الكل) */
+  /** مفاتيح العناصر المعروضة الآن فعلًا (لتحديد الكل) */
   const visibleKeys = (): string[] => {
     if (!index) return [];
-    if (searching) return searchResults.slice(0, 300).map(fileKey);
-    if (view.kind === "category") return categoryFiles.slice(0, 300).map(fileKey);
+    if (searching) return searchResults.slice(0, limitFor("search")).map(fileKey);
+    if (view.kind === "category") return categoryFiles.slice(0, limitFor("category")).map(fileKey);
     if (!browseFolder) return [];
-    if (filter === "large") {
-      return subtreeFiles(browsePath)
-        .filter((f) => f.size >= LARGE_BYTES)
-        .sort((a, b) => b.size - a.size)
-        .slice(0, 300)
-        .map(fileKey);
-    }
-    if (filter === "folders") return browseFolder.children.map((c) => folderKey(c.path));
+    if (filter === "large") return largeFiles.slice(0, limitFor("large")).map(fileKey);
+    if (filter === "folders")
+      return sortedBrowseFolders.slice(0, limitFor("browse")).map((c) => folderKey(c.path));
+    const limit = limitFor("browse");
     return [
-      ...browseFolder.children.map((c) => folderKey(c.path)),
-      ...browseFolder.files.map(fileKey),
+      ...sortedBrowseFolders.slice(0, limit).map((c) => folderKey(c.path)),
+      ...sortedBrowseFiles
+        .slice(0, Math.max(0, limit - sortedBrowseFolders.length))
+        .map(fileKey),
     ];
   };
 
@@ -1612,6 +1625,81 @@ export function DeviceFiles({
       actions.notify(nativeError(e));
     } finally {
       setBulkBusy(false);
+    }
+  };
+
+  // ------------------------------------------ تنظيف الملفات المكررة
+  /** كل النسخ الزائدة: كل نسخة بعد الأولى في كل مجموعة */
+  const extraCopies = useMemo(
+    () => stats.duplicates.flatMap((g) => g.copies.slice(1)),
+    [stats],
+  );
+  const dupById = useMemo(() => {
+    const map = new Map<string, IndexedFile>();
+    for (const g of stats.duplicates) for (const c of g.copies) map.set(c.id, c);
+    return map;
+  }, [stats]);
+  const selectedDupFiles = [...dupSelected]
+    .map((id) => dupById.get(id))
+    .filter((f): f is IndexedFile => Boolean(f));
+  /** الحذف من الهاتف متاح فقط للملفات ذات مسار حقيقي على الهاتف */
+  const canDeleteDup =
+    isNativeAndroid && stats.duplicates.some((g) => g.copies.some((c) => c.nativePath));
+
+  const toggleDup = (id: string) =>
+    setDupSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  /** يفتح تأكيد الحذف دائمًا: العدد والمساحة المحررة وأنه نهائي */
+  const askDupDelete = (files: IndexedFile[], label: string) => {
+    const deletable = files.filter((f) => f.nativePath);
+    if (!deletable.length) {
+      actions.notify("الحذف من الهاتف متاح داخل تطبيق أندرويد فقط");
+      return;
+    }
+    const ids = new Set(deletable.map((f) => f.id));
+    setDupConfirm({
+      label,
+      files: deletable,
+      size: deletable.reduce((sum, f) => sum + f.size, 0),
+      allCopies: stats.duplicates.some((g) => g.copies.every((c) => ids.has(c.id))),
+    });
+  };
+
+  const runDupDelete = async () => {
+    if (!dupConfirm || dupBusy) return;
+    const paths = dupConfirm.files
+      .map((f) => f.nativePath)
+      .filter((v): v is string => Boolean(v));
+    const sizeByPath = new Map(dupConfirm.files.map((f) => [f.nativePath as string, f.size]));
+    setDupBusy(true);
+    try {
+      const result = await DeviceStorage.deleteMany({ paths });
+      setDupConfirm(null);
+      setDupSelected(new Set());
+      if (result.succeeded > 0) {
+        const freed = result.results
+          .filter((r) => r.ok)
+          .reduce((sum, r) => sum + (sizeByPath.get(r.path) ?? 0), 0);
+        forgetScan();
+        actions.notify(
+          result.failed > 0
+            ? `حُذف ${result.succeeded} ملف وتحررت ${formatBytesAr(freed)}، وتعذّر ${result.failed}`
+            : `حُذف ${result.succeeded} ملف وتحررت ${formatBytesAr(freed)}`,
+        );
+        // إعادة فحص: تتحدث القوائم والإحصائيات ومجموعات المكررة
+        await loadPhone(true);
+      } else {
+        actions.notify("تعذّر حذف الملفات المكررة المحددة");
+      }
+    } catch (e) {
+      actions.notify(nativeError(e));
+    } finally {
+      setDupBusy(false);
     }
   };
 
@@ -1823,7 +1911,6 @@ export function DeviceFiles({
   const folderRow = (folder: FolderNode) => {
     const key = `folder:${folder.path}`;
     const isCamera = /^(dcim|camera)$/i.test(folder.name);
-    const subFiles = subtreeFiles(folder.path);
     return (
       <li key={folder.path} className={`relative flex w-full max-w-full items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
         {selectMode && selectCheckbox(key, folder.name)}
@@ -1877,14 +1964,14 @@ export function DeviceFiles({
             <button
               type="button"
               className={menuItemClass}
-              disabled={subFiles.length === 0 || saving}
+              disabled={folder.fileCount === 0 || saving}
               onClick={() => {
                 setRowMenu(null);
-                void saveEntries(subFiles);
+                void saveEntries(subtreeFiles(folder.path));
               }}
             >
               <Save size={18} className="text-[var(--accent)]" />
-              حفظ ملفاته في «ملفاتي» ({grouped(subFiles.length)})
+              حفظ ملفاته في «ملفاتي» ({grouped(folder.fileCount)})
             </button>
             {isNativeAndroid && index && (
               <>
@@ -1956,21 +2043,42 @@ export function DeviceFiles({
     );
   };
 
-  const fileList = (list: IndexedFile[], emptyText: string, showDir = false) =>
-    list.length === 0 ? (
-      <p className="py-12 text-center leading-relaxed text-[var(--dim)]">{emptyText}</p>
-    ) : (
+  /** زر «عرض المزيد» أسفل قائمة طويلة مع عدد المعروض من الكل */
+  const showMoreButton = (shown: number, total: number, onMore: () => void) => (
+    <div className="py-3 text-center">
+      <p className="text-[13px] font-semibold text-[var(--dim)]">
+        يُعرض {grouped(shown)} من {grouped(total)}
+      </p>
+      <button
+        type="button"
+        onClick={onMore}
+        aria-label={`عرض المزيد: يُعرض ${shown} من ${total}`}
+        className="mt-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-2 text-[14px] font-extrabold text-[var(--accent)] shadow-sm transition active:scale-95"
+      >
+        عرض المزيد
+      </button>
+    </div>
+  );
+
+  const fileList = (
+    list: IndexedFile[],
+    emptyText: string,
+    showDir = false,
+    listKey = "files",
+  ) => {
+    if (list.length === 0)
+      return <p className="py-12 text-center leading-relaxed text-[var(--dim)]">{emptyText}</p>;
+    const shown = list.slice(0, limitFor(listKey));
+    return (
       <>
         <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="الملفات">
-          {list.slice(0, 300).map((f) => fileRow(f, showDir))}
+          {shown.map((f) => fileRow(f, showDir))}
         </ul>
-        {list.length > 300 && (
-          <p className="py-3 text-center text-[13px] font-semibold text-[var(--dim)]">
-            يُعرض أول 300 من {grouped(list.length)} ملف — استعمل البحث للوصول إلى الباقي.
-          </p>
-        )}
+        {list.length > shown.length &&
+          showMoreButton(shown.length, list.length, () => showMore(listKey))}
       </>
     );
+  };
 
   // ------------------------------------------------------------- الترويسة
 
@@ -1987,6 +2095,7 @@ export function DeviceFiles({
           aria-pressed={sort === s.id}
           onClick={() => {
             setSort(s.id);
+            resetLimits();
             setMenu("none");
           }}
           className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2.5 text-start font-bold transition ${
@@ -2089,36 +2198,42 @@ export function DeviceFiles({
     </>
   );
 
+  // مجلدات الوجهة للنقل/النسخ: من شجرة المجلدات مرة واحدة، لا من كل الملفات
+  const destPaths = useMemo(() => {
+    if (!index) return [];
+    const paths: string[] = [];
+    const walk = (node: FolderNode) => {
+      for (const child of node.children) {
+        paths.push(child.path);
+        walk(child);
+      }
+    };
+    walk(index.root);
+    paths.sort((a, b) => a.localeCompare(b));
+    return [...new Set(["", ...(browsePath ? [browsePath] : []), ...paths])].slice(0, 201);
+  }, [index, browsePath]);
+
   const destPicker = index ? (
-            <div className="mt-3 max-h-[42vh] overflow-y-auto rounded-[14px] border border-[var(--border)]">
-              {["", ...[...stats.folders.map((f) => f.path), browsePath]]
-                .filter((v, i, a) => a.indexOf(v) === i)
-                .concat(
-                  index.files
-                    .map((f) => f.dir)
-                    .filter((v, i, a) => v && a.indexOf(v) === i)
-                    .sort((a, b) => a.localeCompare(b))
-                    .slice(0, 200),
-                )
-                .filter((v, i, a) => a.indexOf(v) === i)
-                .map((path) => (
-                  <button
-                    key={path || "root"}
-                    type="button"
-                    aria-pressed={nativeDest === path}
-                    onClick={() => setNativeDest(path)}
-                    className={`flex w-full items-center gap-2.5 px-4 py-3 text-start font-bold transition ${
-                      nativeDest === path ? "bg-[#ede9fe] text-[var(--accent)] dark:bg-[var(--surface-2)]" : ""
-                    }`}
-                  >
-                    <Folder size={18} aria-hidden />
-                    <span className="min-w-0 flex-1 truncate" dir="auto">
-                      {path || index.rootName}
-                    </span>
-                    {nativeDest === path && <Check size={16} strokeWidth={3} aria-hidden />}
-                  </button>
-                ))}
-            </div>  ) : null;
+    <div className="mt-3 max-h-[42vh] overflow-y-auto rounded-[14px] border border-[var(--border)]">
+      {destPaths.map((path) => (
+        <button
+          key={path || "root"}
+          type="button"
+          aria-pressed={nativeDest === path}
+          onClick={() => setNativeDest(path)}
+          className={`flex w-full items-center gap-2.5 px-4 py-3 text-start font-bold transition ${
+            nativeDest === path ? "bg-[#ede9fe] text-[var(--accent)] dark:bg-[var(--surface-2)]" : ""
+          }`}
+        >
+          <Folder size={18} aria-hidden />
+          <span className="min-w-0 flex-1 truncate" dir="auto">
+            {path || index.rootName}
+          </span>
+          {nativeDest === path && <Check size={16} strokeWidth={3} aria-hidden />}
+        </button>
+      ))}
+    </div>
+  ) : null;
 
   // ------------------------------------------------------------- أوراق سفلية
 
@@ -2163,7 +2278,6 @@ export function DeviceFiles({
 
   // ------------------------------------------------------------- تصفح المجلدات
 
-  const genericRoot = !index || index.rootName === "ملفات مختارة" || index.rootName === "ملفات مسحوبة";
   const breadcrumb: { label: string; path: string }[] = index
     ? [
         { label: index.rootName, path: "" },
@@ -2176,21 +2290,47 @@ export function DeviceFiles({
       ]
     : [];
 
+  // تصفح على دفعات: المجلدات أولًا ثم الملفات، حتى حد العرض الحالي
+  const browseLimit = limitFor("browse");
+  const shownBrowseFolders = sortedBrowseFolders.slice(0, browseLimit);
+  const shownBrowseFiles = sortedBrowseFiles.slice(
+    0,
+    Math.max(0, browseLimit - sortedBrowseFolders.length),
+  );
+  const browseTotal = sortedBrowseFolders.length + sortedBrowseFiles.length;
+  const browseShown = shownBrowseFolders.length + shownBrowseFiles.length;
+
   const browsePanel = (
     <section id="browse-panel" aria-label="تصفح المجلدات" className="mt-5 scroll-mt-24">
-      <h2 className="text-[17px] font-extrabold">تصفح المجلدات</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="min-w-0 flex-1 truncate text-[17px] font-extrabold">تصفح المجلدات</h2>
+        {index && !isNativeAndroid && (
+          <button
+            type="button"
+            onClick={() => setDeviceSheet(true)}
+            aria-label="إضافة مجلد من الجهاز"
+            className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-[13px] font-extrabold text-white transition active:scale-95"
+          >
+            <Plus size={15} aria-hidden />
+            إضافة مجلد
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setManageSheet(true)}
+          aria-label="إدارة التخزين"
+          className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[13px] font-extrabold shadow-sm transition active:scale-95"
+        >
+          <Zap size={15} className="text-[var(--accent)]" fill="currentColor" aria-hidden />
+          إدارة التخزين
+        </button>
+      </div>
       <div className="mt-2 max-w-full overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm">
-        <h3 className="text-[16px] font-extrabold">
-          {index && index.roots.length > 1
-            ? "محتويات الجهاز"
-            : "التخزين الداخلي (Internal Storage)"}
-        </h3>
         {index && (
-          <nav aria-label="مسار التنقل" className="mt-0.5 flex flex-wrap items-center gap-0.5 text-[12.5px] font-medium text-[var(--dim)]">
-            <span>التخزين الداخلي</span>
-            {breadcrumb.map((crumb) => (
+          <nav aria-label="مسار التنقل" className="flex flex-wrap items-center gap-0.5 text-[12.5px] font-medium text-[var(--dim)]">
+            {breadcrumb.map((crumb, i) => (
               <span key={crumb.path || "root"} className="flex items-center gap-0.5">
-                <ChevronLeft size={13} aria-hidden />
+                {i > 0 && <ChevronLeft size={13} aria-hidden />}
                 <button
                   type="button"
                   dir="auto"
@@ -2216,7 +2356,10 @@ export function DeviceFiles({
                   key={f.id}
                   type="button"
                   aria-pressed={filter === f.id}
-                  onClick={() => setFilter(f.id)}
+                  onClick={() => {
+                    setFilter(f.id);
+                    resetLimits();
+                  }}
                   className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-[12.5px] font-bold transition active:scale-95 ${
                     filter === f.id
                       ? "border-transparent bg-[#dbeafe] text-[#1d4ed8] dark:bg-[var(--surface-2)] dark:text-[var(--accent)]"
@@ -2250,17 +2393,22 @@ export function DeviceFiles({
 
             {filter === "large" ? (
               fileList(
-                subtreeFiles(browsePath)
-                  .filter((f) => f.size >= LARGE_BYTES)
-                  .sort((a, b) => b.size - a.size),
+                largeFiles,
                 `لا ملفات أكبر من ${formatBytesAr(LARGE_BYTES)} هنا.`,
                 true,
+                "large",
               )
             ) : filter === "folders" ? (
-              browseFolder.children.length > 0 ? (
-                <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="المجلدات">
-                  {sortFolders(browseFolder.children).map(folderRow)}
-                </ul>
+              sortedBrowseFolders.length > 0 ? (
+                <>
+                  <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="المجلدات">
+                    {shownBrowseFolders.map(folderRow)}
+                  </ul>
+                  {sortedBrowseFolders.length > shownBrowseFolders.length &&
+                    showMoreButton(shownBrowseFolders.length, sortedBrowseFolders.length, () =>
+                      showMore("browse"),
+                    )}
+                </>
               ) : (
                 <p className="py-12 text-center text-[var(--dim)]">لا مجلدات فرعية هنا.</p>
               )
@@ -2269,10 +2417,14 @@ export function DeviceFiles({
                 {browsePath ? "هذا المجلد فارغ." : "لا مجلدات ولا ملفات قابلة للقراءة في ما اخترته."}
               </p>
             ) : (
-              <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="المجلدات والملفات">
-                {sortFolders(browseFolder.children).map(folderRow)}
-                {sortFiles(browseFolder.files).map((f) => fileRow(f))}
-              </ul>
+              <>
+                <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="المجلدات والملفات">
+                  {shownBrowseFolders.map(folderRow)}
+                  {shownBrowseFiles.map((f) => fileRow(f))}
+                </ul>
+                {browseTotal > browseShown &&
+                  showMoreButton(browseShown, browseTotal, () => showMore("browse"))}
+              </>
             )}
           </>
         )}
@@ -2306,7 +2458,7 @@ export function DeviceFiles({
             <h3 className="mt-3.5 text-[18px] font-extrabold">عرض محتويات الجهاز</h3>
             <p className="mx-auto mt-1.5 max-w-[44ch] leading-relaxed text-[var(--dim)]">
               المتصفح لا يستطيع قراءة هاتفك كله وحده؛ يحتاج إذنك واختيارك للمجلدات.
-              اختر أكبر مجلد يسمح به جهازك (التخزين الداخلي إن أمكن)، أو أضف المجلدات
+              اختر أكبر مجلد يسمح به جهازك، أو أضف المجلدات
               واحدًا واحدًا: التنزيلات، المستندات، DCIM، الصور، واتساب… وستظهر
               محتوياتها وإحصائياتها هنا مباشرة. لا يُرفع أي ملف إلى الإنترنت.
             </p>
@@ -2395,11 +2547,6 @@ export function DeviceFiles({
       </div>
     </section>
   );
-
-  const legendGroups = donutGroups
-    .filter((g) => g.size > 0 && totalSize > 0)
-    .sort((a, b) => b.size - a.size)
-    .slice(0, 4);
 
   // إحصائيات الجهاز ظاهرة في نفس الشاشة تحت تصفح المجلدات، بلا شاشة منفصلة
   const statsSection = index ? (
@@ -2503,6 +2650,7 @@ export function DeviceFiles({
             aria-label={`عرض الملفات الكبيرة: ${stats.largeCount} ملف`}
             onClick={() => {
               setFilter("large");
+              resetLimits();
               document
                 .getElementById("browse-panel")
                 ?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2524,26 +2672,138 @@ export function DeviceFiles({
           </button>
         </div>
         {stats.duplicates.length > 0 && (
-          <ul className="mt-2 divide-y divide-[var(--border)]" aria-label="أمثلة على الملفات المكررة">
-            {stats.duplicates.map((d) => (
-              <li key={`${d.name}|${d.size}`} className="max-w-full overflow-hidden py-2.5">
-                <p className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate font-bold" dir="auto">
-                    {d.name}
-                  </span>
-                  <span className="shrink-0 rounded-full bg-[#ede9fe] px-2.5 py-0.5 text-[12px] font-extrabold text-[var(--accent)] dark:bg-[var(--surface-2)]">
-                    ×{d.copies}
-                  </span>
-                  <span className="shrink-0 text-[13px] font-extrabold">
-                    {formatBytesAr(d.size)}
-                  </span>
-                </p>
-                <p className="mt-0.5 truncate text-[12.5px] text-[var(--dim)]" dir="auto">
-                  {d.dirs.join(" • ")}
-                </p>
-              </li>
-            ))}
-          </ul>
+          <div className="mt-3 max-w-full overflow-hidden">
+            <p className="text-[13px] font-medium leading-relaxed text-[var(--dim)]">
+              نفس الاسم والحجم في أكثر من مكان. النسخة الأولى في كل مجموعة هي
+              التي تبقى عند حذف النسخ الزائدة، ويمكنك تحديد نسخ بعينها لحذفها.
+            </p>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!canDeleteDup || dupBusy}
+                onClick={() => askDupDelete(extraCopies, "حذف كل النسخ الزائدة")}
+                aria-label={`حذف كل النسخ الزائدة: ${stats.duplicateCopies} نسخة، توفر ${formatBytesAr(stats.duplicateWasted)}`}
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#dc2626] px-3.5 py-2 text-[13.5px] font-extrabold text-white transition active:scale-95 disabled:opacity-40"
+              >
+                <Trash2 size={15} aria-hidden />
+                حذف كل النسخ الزائدة ({grouped(stats.duplicateCopies)})
+              </button>
+              <button
+                type="button"
+                disabled={!canDeleteDup || dupBusy || selectedDupFiles.length === 0}
+                onClick={() => askDupDelete(selectedDupFiles, "حذف المحدد")}
+                aria-label={`حذف المحدد: ${selectedDupFiles.length} ملف`}
+                className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#dc2626] px-3.5 py-2 text-[13.5px] font-extrabold text-[#dc2626] transition active:scale-95 disabled:opacity-40"
+              >
+                <Trash2 size={15} aria-hidden />
+                حذف المحدد ({grouped(selectedDupFiles.length)})
+              </button>
+              <button
+                type="button"
+                disabled={dupBusy}
+                onClick={() => setDupSelected(new Set(extraCopies.map((f) => f.id)))}
+                className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-[13.5px] font-extrabold shadow-sm transition active:scale-95 disabled:opacity-40"
+              >
+                تحديد كل الزائدة
+              </button>
+              {dupSelected.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDupSelected(new Set())}
+                  className="shrink-0 rounded-full px-3 py-2 text-[13.5px] font-extrabold text-[var(--dim)] transition active:scale-95"
+                >
+                  إلغاء التحديد
+                </button>
+              )}
+            </div>
+            {!canDeleteDup && (
+              <p className="mt-2 text-[12.5px] font-semibold text-[var(--dim)]">
+                حذف النسخ من الهاتف متاح داخل تطبيق أندرويد فقط.
+              </p>
+            )}
+            <ul
+              className="mt-1 divide-y divide-[var(--border)]"
+              aria-label="مجموعات الملفات المكررة"
+            >
+              {stats.duplicates.slice(0, dupLimit).map((g) => (
+                <li key={g.key} className="max-w-full overflow-hidden py-2.5">
+                  <p className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-bold" dir="auto">
+                      {g.name}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#ede9fe] px-2.5 py-0.5 text-[12px] font-extrabold text-[var(--accent)] dark:bg-[var(--surface-2)]">
+                      ×{g.copies.length}
+                    </span>
+                    <span className="shrink-0 text-[13px] font-extrabold">
+                      {formatBytesAr(g.size)}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] font-semibold text-[var(--dim)]">
+                    الزائد: {formatBytesAr((g.copies.length - 1) * g.size)}
+                  </p>
+                  <ul className="mt-1.5 flex flex-col gap-1" aria-label={`نسخ ${g.name}`}>
+                    {g.copies.slice(0, 20).map((copy, i) => (
+                      <li
+                        key={copy.id}
+                        className="flex max-w-full items-center gap-2 rounded-[10px] bg-[var(--surface-2)] px-2 py-1.5"
+                      >
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={dupSelected.has(copy.id)}
+                          aria-label={`تحديد نسخة ${g.name} في ${copy.dir || index.rootName} للحذف`}
+                          disabled={!copy.nativePath || dupBusy}
+                          onClick={() => toggleDup(copy.id)}
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition active:scale-95 disabled:opacity-40 ${
+                            dupSelected.has(copy.id)
+                              ? "border-transparent bg-[#dc2626] text-white"
+                              : "border-[var(--border)] bg-[var(--surface)] text-transparent"
+                          }`}
+                        >
+                          <Check size={13} strokeWidth={3} />
+                        </button>
+                        <span className="min-w-0 flex-1 overflow-hidden">
+                          <span className="block max-w-full truncate text-[13px] font-semibold" dir="auto">
+                            {copy.dir || index.rootName}
+                          </span>
+                          <span className="block max-w-full truncate text-[12px] text-[var(--dim)]" dir="auto">
+                            {formatBytesAr(copy.size)}
+                            {copy.modified > 0 ? ` • ${relativeDate(copy.modified)}` : ""}
+                          </span>
+                        </span>
+                        {i === 0 && (
+                          <span className="shrink-0 rounded-full bg-[#dcfce7] px-2 py-0.5 text-[11.5px] font-extrabold text-[#15803d] dark:bg-[var(--surface)]">
+                            تبقى
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!copy.nativePath || dupBusy}
+                          onClick={() => askDupDelete([copy], "حذف هذه النسخة")}
+                          aria-label={`حذف نسخة ${g.name} في ${copy.dir || index.rootName}`}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#dc2626] transition active:scale-95 disabled:opacity-40"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {g.copies.length > 20 && (
+                    <p className="mt-1 text-[12.5px] font-semibold text-[var(--dim)]">
+                      و{grouped(g.copies.length - 20)} نسخة أخرى في هذه المجموعة — يحذفها
+                      «حذف كل النسخ الزائدة».
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {stats.duplicates.length > dupLimit &&
+              showMoreButton(
+                Math.min(dupLimit, stats.duplicates.length),
+                stats.duplicates.length,
+                () => setDupLimit((v) => v + DUP_PAGE),
+              )}
+          </div>
         )}
       </div>
 
@@ -2665,7 +2925,10 @@ export function DeviceFiles({
               <input
                 value={query}
                 autoFocus
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  resetLimits();
+                }}
                 placeholder="ابحث بالاسم في كل الملفات..."
                 aria-label="ابحث بالاسم في كل الملفات"
                 className="w-full rounded-full border border-[var(--border)] bg-[var(--surface-2)] py-3 pe-4 ps-11 outline-none focus:border-[var(--accent)]"
@@ -2702,7 +2965,7 @@ export function DeviceFiles({
             <p className="py-1 text-[13px] font-semibold text-[var(--dim)]">
               {filesLabel(searchResults.length)} تطابق «{query.trim()}»
             </p>
-            {fileList(searchResults, "لا ملفات مطابقة لهذا البحث.", true)}
+            {fileList(searchResults, "لا ملفات مطابقة لهذا البحث.", true, "search")}
           </section>
         )}
 
@@ -2719,7 +2982,7 @@ export function DeviceFiles({
                     : `${filesLabel(categoryFiles.length)} في «${index.rootName}»`}
                 </p>
                 {categoryFiles.length > 0 ? (
-                  fileList(categoryFiles, "", true)
+                  fileList(categoryFiles, "", true, "category")
                 ) : (
                   <div className="py-10 text-center">
                     <p className="leading-relaxed text-[var(--dim)]">
@@ -2838,83 +3101,8 @@ export function DeviceFiles({
               </div>
             )}
 
-            {/* بطاقة مساحة التخزين */}
-            <section aria-label="بطاقة مساحة التخزين" className="rise-in">
-              <h2 className="text-[17px] font-extrabold">بطاقة مساحة التخزين</h2>
-              <div className="mt-2 rounded-[18px] border border-[#dbe4f5] bg-[#eef2fb] p-4 shadow-sm dark:border-[var(--border)] dark:bg-[var(--surface-2)]">
-                <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-[15.5px] font-extrabold">سعة التخزين الداخلية</h3>
-                    {index ? (
-                      <>
-                        <p className="mt-1 text-[14.5px] font-bold leading-relaxed">
-                          {grouped(index.files.length)} ملف • {formatBytesAr(totalSize)}
-                          {genericRoot ? "" : ` في «${index.rootName}»`}
-                        </p>
-                        {legendGroups.length > 0 ? (
-                          <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] font-bold text-[var(--dim)]">
-                            {legendGroups.map((g) => (
-                              <span key={g.label} className="flex items-center gap-1.5">
-                                <span
-                                  aria-hidden
-                                  className="h-2.5 w-2.5 rounded-full"
-                                  style={{ background: g.color }}
-                                />
-                                {g.label} {Math.round((g.size / totalSize) * 100)}%
-                              </span>
-                            ))}
-                          </p>
-                        ) : (
-                          <p className="mt-0.5 text-[12.5px] font-medium leading-relaxed text-[var(--dim)]">
-                            لا أحجام بعد في ما اخترته
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <p className="mt-1 text-[14.5px] font-bold leading-relaxed">
-                          اختر ملفات من جهازك لعرضها
-                        </p>
-                        <p className="mt-0.5 text-[12.5px] font-medium leading-relaxed text-[var(--dim)]">
-                          تظهر الأحجام والنسب من ملفاتك الحقيقية بعد الاختيار
-                        </p>
-                      </>
-                    )}
-                  </div>
-                  <StorageDonut groups={donutGroups} total={totalSize} />
-                </div>
-                <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#d7deee] pt-3 dark:border-[var(--border)]">
-                  {index && !isNativeAndroid && (
-                    <button
-                      type="button"
-                      onClick={() => setDeviceSheet(true)}
-                      aria-label="إضافة مجلد من الجهاز"
-                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-[13.5px] font-extrabold text-white transition active:scale-95"
-                    >
-                      <Plus size={15} aria-hidden />
-                      إضافة مجلد
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setManageSheet(true)}
-                    aria-label="إدارة التخزين"
-                    className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#c7d2ea] bg-white/70 px-3.5 py-1.5 text-[13.5px] font-extrabold transition active:scale-95 dark:border-[var(--border)] dark:bg-[var(--surface)]"
-                  >
-                    <Zap size={15} className="text-[var(--accent)]" fill="currentColor" aria-hidden />
-                    إدارة التخزين
-                  </button>
-                  <p className="min-w-0 flex-1 text-center text-[12.5px] font-semibold text-[var(--dim)]">
-                    {index
-                      ? `${filesLabel(index.files.length)} من ${index.roots.length} ${index.roots.length === 1 ? "مجلد" : "مجلدات"} • على الجهاز فقط`
-                      : "على الجهاز فقط • بدون رفع"}
-                  </p>
-                </div>
-              </div>
-            </section>
-
             {/* الأقسام الرئيسية */}
-            <section aria-label="الأقسام الرئيسية" className="mt-5">
+            <section aria-label="الأقسام الرئيسية" className="mt-1">
               <h2 className="text-[17px] font-extrabold">الأقسام الرئيسية</h2>
               <div className="mt-2 grid grid-cols-3 gap-2 [&>*]:min-w-0">
                 {MAIN_CATEGORIES.map((c) => (
@@ -3389,6 +3577,60 @@ export function DeviceFiles({
             </div>
           </>,
           () => setBulkOp(null),
+        )}
+
+      {dupConfirm &&
+        bottomSheet(
+          "تأكيد حذف الملفات المكررة",
+          <>
+            <h2 className="text-[19px] font-extrabold">{dupConfirm.label}؟</h2>
+            <p className="mt-1.5 leading-relaxed text-[var(--dim)]">
+              سيُحذف {grouped(dupConfirm.files.length)} ملف من الهاتف نهائيًا،
+              وستتحرر مساحة {formatBytesAr(dupConfirm.size)}. لا يمكن التراجع
+              بعد الحذف.
+            </p>
+            {dupConfirm.allCopies && (
+              <p className="mt-2 rounded-[12px] bg-[#fef3c7] px-3 py-2 text-[13.5px] font-bold leading-relaxed text-[#92400e] dark:bg-[var(--surface-2)] dark:text-[#fbbf24]">
+                تنبيه: اخترت كل نسخ بعض الملفات، فلن تبقى منها أي نسخة.
+              </p>
+            )}
+            <ul className="mt-3 flex max-w-full flex-col gap-1" aria-label="الملفات التي ستُحذف">
+              {dupConfirm.files.slice(0, 5).map((f) => (
+                <li key={f.id} className="max-w-full truncate text-[13px] font-semibold" dir="auto">
+                  {f.dir ? `${f.dir}/` : ""}
+                  {f.name} • {formatBytesAr(f.size)}
+                </li>
+              ))}
+              {dupConfirm.files.length > 5 && (
+                <li className="text-[13px] font-semibold text-[var(--dim)]">
+                  و{grouped(dupConfirm.files.length - 5)} ملف آخر
+                </li>
+              )}
+            </ul>
+            <div className="mt-4 flex flex-col gap-2.5 pb-5">
+              <button
+                type="button"
+                disabled={dupBusy}
+                onClick={() => void runDupDelete()}
+                aria-label={`تأكيد حذف ${dupConfirm.files.length} ملف نهائيًا`}
+                className="flex w-full items-center justify-center gap-2 rounded-[16px] bg-[#dc2626] px-5 py-3.5 text-[16px] font-extrabold text-white shadow-sm transition active:scale-[0.99] disabled:opacity-50"
+              >
+                {dupBusy ? <Spinner /> : <Trash2 size={20} aria-hidden />}
+                حذف {grouped(dupConfirm.files.length)} نهائيًا
+              </button>
+              <button
+                type="button"
+                disabled={dupBusy}
+                onClick={() => setDupConfirm(null)}
+                className="py-2 font-bold text-[var(--dim)] transition active:scale-95 disabled:opacity-50"
+              >
+                إلغاء
+              </button>
+            </div>
+          </>,
+          () => {
+            if (!dupBusy) setDupConfirm(null);
+          },
         )}
 
       {askAccess &&

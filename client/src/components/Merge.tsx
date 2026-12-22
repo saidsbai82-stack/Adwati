@@ -16,6 +16,7 @@ import {
   Spinner,
   type AppActions,
 } from "./ui";
+import { SaveResult } from "./SaveResult";
 
 const ACCEPT = ".pdf,.docx,.xlsx,.xls,.pptx,.csv,.txt,.md,.html,.htm,image/*";
 
@@ -277,6 +278,7 @@ export function MergeScreen({
         )}
         <ErrorNote message={files.length === 0 ? error : ""} />
         <ResultList results={results} actions={actions} />
+        <SaveResult results={results} notify={actions.notify} />
       </main>
     </div>
   );

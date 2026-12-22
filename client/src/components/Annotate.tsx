@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadPdf, renderPdfPage, replacePdfPages, type PdfDoc } from "../lib/engines";
 import { saveToLibrary } from "../lib/store";
 import { baseName, canvasToBlob, kindOf, loadImage, type NamedBlob } from "../lib/util";
+import { SaveResult } from "./SaveResult";
 import { ErrorNote, PrimaryButton, ResultList, ScreenHeader, Spinner, type AppActions } from "./ui";
 
 type Tool = "pen" | "highlight" | "text" | "signature";
@@ -426,6 +427,8 @@ export function Annotate({
           </PrimaryButton>
         </div>
         <ResultList results={results} actions={actions} />
+        {/* النتيجة محفوظة في «ملفاتي» أصلًا؛ هنا حفظها على الهاتف بمكان مختار أو مشاركتها خارجيًا */}
+        <SaveResult results={results} notify={actions.notify} />
       </main>
 
       {showSigPad && (

@@ -3,10 +3,10 @@
 
 import { Check, CircleHelp, CloudUpload, Download, FolderOpen, History, ImageDown, ImagePlus, MoreVertical, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { convertImage, imagesToPdf, zipResults, type ImageFormat } from "../lib/engines";
+import { convertImage, imagesToPdf, type ImageFormat } from "../lib/engines";
 import { logConversion } from "../lib/prefs";
 import { saveToLibrary } from "../lib/store";
-import { baseName, downloadBlob, extOf, formatBytes, loadImage, type NamedBlob } from "../lib/util";
+import { baseName, extOf, formatBytes, loadImage, type NamedBlob } from "../lib/util";
 import {
   ErrorNote,
   PrimaryButton,
@@ -16,6 +16,7 @@ import {
   Spinner,
   type AppActions,
 } from "./ui";
+import { SaveResult } from "./SaveResult";
 
 function useThumbs(files: NamedBlob[]): string[] {
   const [urls, setUrls] = useState<string[]>([]);
@@ -435,6 +436,7 @@ export function ImageCompressor({
               </PrimaryButton>
             </div>
             <ResultList results={results} actions={actions} />
+            <SaveResult results={results} notify={actions.notify} zipName="compressed-images.zip" />
             {results.length > 0 && (
               <p className="mt-3 flex items-center justify-center gap-2 text-sm font-semibold text-[var(--dim)]">
                 <Check size={16} className="text-emerald-600" />
@@ -665,18 +667,7 @@ export function ImageConverter({
               </PrimaryButton>
             </div>
             <ResultList results={results} actions={actions} />
-            {results.length > 1 && (
-              <button
-                type="button"
-                className="mt-3 w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] py-3 font-bold shadow-sm"
-                onClick={async () => {
-                  const zip = await zipResults(results, "converted-images.zip");
-                  downloadBlob(zip.blob, zip.name);
-                }}
-              >
-                تنزيل الكل في ملف ZIP ({results.length})
-              </button>
-            )}
+            <SaveResult results={results} notify={actions.notify} zipName="converted-images.zip" />
           </>
         )}
       </main>

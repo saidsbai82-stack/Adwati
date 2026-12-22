@@ -3,10 +3,12 @@ package com.learnwithbrotes.adawati;
 import android.Manifest;
 import android.content.ClipData;
 import android.content.Intent;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.Settings;
+import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import androidx.core.content.FileProvider;
 import androidx.activity.result.ActivityResult;
@@ -562,5 +564,211 @@ public class DeviceStoragePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("SHARE_FAILED", e);
         }
+    }
+
+    // ------------------------------------------------- save / share results
+
+    /** Tool results arrive as one base64 string; cap it so a huge file
+     *  fails cleanly instead of exhausting memory (~150 MB decoded). */
+    private static final int MAX_BASE64_CHARS = 200 * 1024 * 1024;
+
+    private byte[] decodeData(String data) throws IOException {
+        if (data == null || data.isEmpty()) throw new IOException("MISSING_DATA");
+        if (data.length() > MAX_BASE64_CHARS) throw new IOException("TOO_LARGE");
+        try {
+            return Base64.decode(data, Base64.DEFAULT);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("BAD_DATA");
+        }
+    }
+
+    /** A plain file name: no path separators or characters Android forbids. */
+    private String safeFileName(String name) {
+        String clean = name == null ? "" : name.trim();
+        clean = clean.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "-");
+        // Trailing dots/spaces confuse some file managers and Windows.
+        clean = clean.replaceAll("[. ]+$", "");
+        if (clean.isEmpty() || clean.equals(".") || clean.equals("..")) clean = "file";
+        if (clean.length() > 180) {
+            int dot = clean.lastIndexOf('.');
+            String ext = dot > 0 ? clean.substring(dot) : "";
+            if (ext.length() > 20) ext = "";
+            clean = clean.substring(0, 180 - ext.length()) + ext;
+        }
+        return clean;
+    }
+
+    /** Folder chosen by the user: an absolute path inside shared storage,
+     *  or a relative one ("Download", "Documents/My scans") resolved under
+     *  the storage root. The root itself is allowed; anything escaping it
+     *  ("..", symlinks out) is rejected after canonicalisation. */
+    private File checkedFolder(String folder) throws IOException {
+        if (folder == null || folder.trim().isEmpty()) throw new IOException("MISSING_FOLDER");
+        File root = Environment.getExternalStorageDirectory().getCanonicalFile();
+        String trimmed = folder.trim();
+        File dir = new File(trimmed).isAbsolute()
+            ? new File(trimmed).getCanonicalFile()
+            : new File(root, trimmed).getCanonicalFile();
+        String rootPath = root.getAbsolutePath();
+        String dirPath = dir.getAbsolutePath();
+        if (!dirPath.equals(rootPath) && !dirPath.startsWith(rootPath + File.separator)) {
+            throw new IOException("OUTSIDE_STORAGE");
+        }
+        // Android never lets other apps write into these two.
+        String relative = dirPath.equals(rootPath) ? "" : dirPath.substring(rootPath.length() + 1);
+        if (relative.equals("Android/data") || relative.startsWith("Android/data" + File.separator)
+                || relative.equals("Android/obb") || relative.startsWith("Android/obb" + File.separator)) {
+            throw new IOException("OUTSIDE_STORAGE");
+        }
+        return dir;
+    }
+
+    /** First free "name.ext", "name (1).ext", … — never overwrites. The
+     *  createNewFile claim also closes the race with another writer. */
+    private File claimUniqueFile(File dir, String name) throws IOException {
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 0; i < 1000; i++) {
+            File candidate = new File(dir, i == 0 ? name : base + " (" + i + ")" + ext);
+            if (candidate.createNewFile()) return candidate;
+        }
+        throw new IOException("ALREADY_EXISTS");
+    }
+
+    private void writeBytes(File file, byte[] bytes) throws IOException {
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(bytes);
+        } catch (IOException e) {
+            // Do not leave a half-written result behind.
+            file.delete();
+            throw e;
+        }
+    }
+
+    /** Save a tool result (base64) into a folder the user picked on the
+     *  phone. Creates the folder if needed, never overwrites an existing
+     *  file, and asks the media scanner to index the new file. */
+    @PluginMethod
+    public void writeFile(PluginCall call) {
+        new Thread(() -> {
+            try {
+                requireAccess(call);
+                File dir = checkedFolder(call.getString("folder"));
+                String name = safeFileName(call.getString("name"));
+                byte[] bytes = decodeData(call.getString("data"));
+                if (dir.exists() && !dir.isDirectory()) {
+                    call.reject("DEST_NOT_FOLDER");
+                    return;
+                }
+                if (!dir.exists() && !dir.mkdirs()) {
+                    call.reject("CREATE_FAILED");
+                    return;
+                }
+                File target = claimUniqueFile(dir, name);
+                writeBytes(target, bytes);
+                String mime = call.getString("mimeType");
+                if (mime == null || mime.isEmpty() || mime.equals("*/*")) mime = mimeOf(target);
+                MediaScannerConnection.scanFile(
+                    getContext(),
+                    new String[] { target.getAbsolutePath() },
+                    new String[] { mime },
+                    null
+                );
+                JSObject result = new JSObject();
+                result.put("path", target.getAbsolutePath());
+                result.put("name", target.getName());
+                result.put("size", target.length());
+                call.resolve(result);
+            } catch (IOException e) {
+                call.reject(e.getMessage());
+            } catch (Exception e) {
+                call.reject("WRITE_FAILED", e);
+            }
+        }).start();
+    }
+
+    /** Write one result into a fresh cache folder for sharing. Cache needs
+     *  no storage permission, so sharing works before "all files" access. */
+    private File writeToShareCache(File dir, String name, byte[] bytes) throws IOException {
+        File target = claimUniqueFile(dir, safeFileName(name));
+        writeBytes(target, bytes);
+        return target;
+    }
+
+    private File freshShareDir() throws IOException {
+        File base = new File(getContext().getCacheDir(), "shared");
+        if (!base.exists() && !base.mkdirs()) throw new IOException("WRITE_FAILED");
+        // Prune share folders older than a day (best effort).
+        File[] old = base.listFiles();
+        if (old != null) {
+            long cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+            for (File child : old) {
+                if (child.lastModified() < cutoff) deleteRecursive(child);
+            }
+        }
+        File dir = new File(base, String.valueOf(System.currentTimeMillis()));
+        if (!dir.mkdirs()) throw new IOException("WRITE_FAILED");
+        return dir;
+    }
+
+    /** Share tool results (base64) to other apps via the system chooser.
+     *  Accepts { files: [{ name, data, mimeType? }] }; one file uses
+     *  ACTION_SEND, several use ACTION_SEND_MULTIPLE. */
+    @PluginMethod
+    public void shareFiles(PluginCall call) {
+        new Thread(() -> {
+            try {
+                JSArray files = call.getArray("files");
+                if (files == null || files.length() == 0) {
+                    call.reject("MISSING_DATA");
+                    return;
+                }
+                File dir = freshShareDir();
+                ArrayList<Uri> uris = new ArrayList<>();
+                ArrayList<String> names = new ArrayList<>();
+                String commonMime = null;
+                for (int i = 0; i < files.length(); i++) {
+                    org.json.JSONObject item = files.optJSONObject(i);
+                    if (item == null) throw new IOException("BAD_DATA");
+                    String name = item.optString("name", "file");
+                    byte[] bytes = decodeData(item.optString("data", null));
+                    File written = writeToShareCache(dir, name, bytes);
+                    uris.add(uriFor(written));
+                    names.add(written.getName());
+                    String mime = item.optString("mimeType", "");
+                    if (mime.isEmpty() || mime.equals("*/*")) mime = mimeOf(written);
+                    if (commonMime == null) commonMime = mime;
+                    else if (!commonMime.equals(mime)) commonMime = "*/*";
+                }
+                Intent intent;
+                if (uris.size() == 1) {
+                    intent = new Intent(Intent.ACTION_SEND);
+                    intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                } else {
+                    intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                intent.setType(commonMime != null ? commonMime : "*/*");
+                ClipData clip = ClipData.newUri(
+                    getContext().getContentResolver(), "files", uris.get(0));
+                for (int i = 1; i < uris.size(); i++) {
+                    clip.addItem(new ClipData.Item(uris.get(i)));
+                }
+                intent.setClipData(clip);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(
+                    intent, uris.size() == 1 ? names.get(0) : null);
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(chooser);
+                JSObject result = new JSObject();
+                result.put("shared", uris.size());
+                call.resolve(result);
+            } catch (IOException e) {
+                call.reject(e.getMessage());
+            } catch (Exception e) {
+                call.reject("SHARE_FAILED", e);
+            }
+        }).start();
     }
 }

@@ -7,8 +7,6 @@ import type { ImageFormat, PdfCompressLevel } from "../lib/engines";
 import { conversionHistory, logConversion, type ConversionEntry } from "../lib/prefs";
 import { saveToLibrary } from "../lib/store";
 import { formatBytes, relativeDate, type NamedBlob } from "../lib/util";
-import { zipResults } from "../lib/engines";
-import { downloadBlob } from "../lib/util";
 import { convert } from "./ToolScreen";
 import {
   ErrorNote,
@@ -20,6 +18,7 @@ import {
   Spinner,
   type AppActions,
 } from "./ui";
+import { SaveResult } from "./SaveResult";
 
 interface FormatDef {
   id: string;
@@ -389,18 +388,7 @@ export function Converter({
         </div>
 
         <ResultList results={results} actions={actions} />
-        {results.length > 1 && (
-          <button
-            type="button"
-            className="mt-3 w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] py-3 font-bold shadow-sm"
-            onClick={async () => {
-              const zip = await zipResults(results, "converted-results.zip");
-              downloadBlob(zip.blob, zip.name);
-            }}
-          >
-            تنزيل الكل في ملف ZIP ({results.length})
-          </button>
-        )}
+        <SaveResult results={results} notify={actions.notify} zipName="converted-results.zip" />
 
         {/* Recent conversions */}
         <section id="conv-history" aria-label="عمليات التحويل الأخيرة" className="mt-7 scroll-mt-32">
