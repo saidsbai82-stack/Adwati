@@ -94,7 +94,7 @@ export function Trash({
             </div>
             {confirmEmpty && (
               <div className="mt-3 flex items-center gap-2 rounded-[16px] bg-red-50 px-3 py-3 dark:bg-red-950">
-                <p className="flex-1 text-sm font-semibold text-red-800 dark:text-red-200">
+                <p className="min-w-0 flex-1 break-words text-sm font-semibold text-red-800 dark:text-red-200">
                   حذف كل ملفات السلة نهائيًا؟ لا يمكن التراجع.
                 </p>
                 <button
@@ -124,11 +124,11 @@ export function Trash({
                 <li key={f.id} className="py-2.5">
                   <div className="flex items-center gap-2.5">
                     <FileIcon name={f.name} type={f.blob.type} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold" dir="auto">
+                    <span className="min-w-0 max-w-full flex-1 overflow-hidden">
+                      <span className="block max-w-full truncate font-semibold" dir="auto">
                         {f.name}
                       </span>
-                      <span className="block text-xs text-[var(--dim)]">
+                      <span className="block max-w-full truncate text-xs text-[var(--dim)]" dir="auto">
                         {KIND_LABEL[f.kind]} • {formatBytes(f.size)} • حُذف{" "}
                         {relativeDate(f.deletedAt ?? f.createdAt)} • الحذف النهائي بعد
                         أيام: {daysLeft(f.deletedAt ?? f.createdAt)}
@@ -158,7 +158,7 @@ export function Trash({
                   </div>
                   {confirmId === f.id && (
                     <div className="mt-3 flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2.5 dark:bg-red-950">
-                      <p className="flex-1 text-sm font-semibold text-red-800 dark:text-red-200">
+                      <p className="min-w-0 flex-1 break-words text-sm font-semibold text-red-800 dark:text-red-200">
                         حذف «{f.name}» نهائيًا؟ لا يمكن التراجع.
                       </p>
                       <button

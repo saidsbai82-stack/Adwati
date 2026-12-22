@@ -1662,7 +1662,7 @@ export function DeviceFiles({
     const isFavorite = favorites.has(favoriteId(entry));
     const key = `file:${entry.id}`;
     return (
-      <li key={entry.id} className={`relative flex items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
+      <li key={entry.id} className={`relative flex w-full max-w-full items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
         {selectMode && selectCheckbox(key, entry.name)}
         {kindOf(entry.name, entry.type) === "image" && entry.size < 20 * 1024 * 1024 ? (
           <DeviceThumb entry={entry} />
@@ -1679,17 +1679,17 @@ export function DeviceFiles({
             if (selectMode) toggleSelected(key);
             else openEntry(entry);
           }}
-          className="min-w-0 flex-1 select-none py-2 text-start"
+          className="min-w-0 max-w-full flex-1 overflow-hidden select-none py-2 text-start"
         >
-          <span className="flex items-center gap-1.5">
-            <span className="truncate text-[15px] font-bold" dir="auto">
+          <span className="flex min-w-0 max-w-full items-center gap-1.5">
+            <span className="block min-w-0 flex-1 truncate text-[15px] font-bold" dir="auto">
               {entry.name}
             </span>
             {isFavorite && (
               <Star size={14} className="shrink-0 text-[#f59e0b]" fill="currentColor" aria-hidden />
             )}
           </span>
-          <span className="block truncate text-[12.5px] text-[var(--dim)]">
+          <span className="block max-w-full truncate text-[12.5px] text-[var(--dim)]" dir="auto">
             {formatBytesAr(entry.size)}
             {entry.modified > 0 ? ` • ${relativeDate(entry.modified)}` : ""}
             {showDir && entry.dir ? ` • ${entry.dir}` : ""}
@@ -1825,7 +1825,7 @@ export function DeviceFiles({
     const isCamera = /^(dcim|camera)$/i.test(folder.name);
     const subFiles = subtreeFiles(folder.path);
     return (
-      <li key={folder.path} className={`relative flex items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
+      <li key={folder.path} className={`relative flex w-full max-w-full items-center gap-1 py-1 ${rowMenu === key ? "z-40" : ""}`}>
         {selectMode && selectCheckbox(key, folder.name)}
         <button
           type="button"
@@ -1841,16 +1841,16 @@ export function DeviceFiles({
             if (selectMode) toggleSelected(key);
             else openFolder(folder.path);
           }}
-          className="flex min-w-0 flex-1 select-none items-center gap-2 py-1.5 text-start"
+          className="flex min-w-0 max-w-full flex-1 overflow-hidden select-none items-center gap-2 py-1.5 text-start"
         >
           <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center text-[#64748b]">
             {isCamera ? <Camera size={25} strokeWidth={1.7} /> : <Folder size={26} strokeWidth={1.6} />}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-bold" dir="auto">
+          <span className="min-w-0 max-w-full flex-1 overflow-hidden">
+            <span className="block max-w-full truncate text-[15px] font-bold" dir="auto">
               {folder.name}
             </span>
-            <span className="block truncate text-[12.5px] text-[var(--dim)]">
+            <span className="block max-w-full truncate text-[12.5px] text-[var(--dim)]" dir="auto">
               {formatBytesAr(folder.size)} • {itemsLabel(folder.itemCount)}
               {folder.latest > 0 ? ` • ${relativeDate(folder.latest)}` : ""}
             </span>
@@ -1961,7 +1961,7 @@ export function DeviceFiles({
       <p className="py-12 text-center leading-relaxed text-[var(--dim)]">{emptyText}</p>
     ) : (
       <>
-        <ul className="divide-y divide-[var(--border)]" aria-label="الملفات">
+        <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="الملفات">
           {list.slice(0, 300).map((f) => fileRow(f, showDir))}
         </ul>
         {list.length > 300 && (
@@ -2179,7 +2179,7 @@ export function DeviceFiles({
   const browsePanel = (
     <section id="browse-panel" aria-label="تصفح المجلدات" className="mt-5 scroll-mt-24">
       <h2 className="text-[17px] font-extrabold">تصفح المجلدات</h2>
-      <div className="mt-2 rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm">
+      <div className="mt-2 max-w-full overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm">
         <h3 className="text-[16px] font-extrabold">
           {index && index.roots.length > 1
             ? "محتويات الجهاز"
@@ -2258,7 +2258,7 @@ export function DeviceFiles({
               )
             ) : filter === "folders" ? (
               browseFolder.children.length > 0 ? (
-                <ul className="divide-y divide-[var(--border)]" aria-label="المجلدات">
+                <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="المجلدات">
                   {sortFolders(browseFolder.children).map(folderRow)}
                 </ul>
               ) : (
@@ -2269,7 +2269,7 @@ export function DeviceFiles({
                 {browsePath ? "هذا المجلد فارغ." : "لا مجلدات ولا ملفات قابلة للقراءة في ما اخترته."}
               </p>
             ) : (
-              <ul className="divide-y divide-[var(--border)]" aria-label="المجلدات والملفات">
+              <ul className="w-full max-w-full divide-y divide-[var(--border)]" aria-label="المجلدات والملفات">
                 {sortFolders(browseFolder.children).map(folderRow)}
                 {sortFiles(browseFolder.files).map((f) => fileRow(f))}
               </ul>
@@ -2526,7 +2526,7 @@ export function DeviceFiles({
         {stats.duplicates.length > 0 && (
           <ul className="mt-2 divide-y divide-[var(--border)]" aria-label="أمثلة على الملفات المكررة">
             {stats.duplicates.map((d) => (
-              <li key={`${d.name}|${d.size}`} className="py-2.5">
+              <li key={`${d.name}|${d.size}`} className="max-w-full overflow-hidden py-2.5">
                 <p className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate font-bold" dir="auto">
                     {d.name}
@@ -2561,11 +2561,11 @@ export function DeviceFiles({
                     className="flex w-full items-center gap-2 py-2.5 text-start transition active:scale-[0.99]"
                   >
                     <Folder size={24} strokeWidth={1.6} className="shrink-0 text-[#64748b]" aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold" dir="auto">
+                    <span className="min-w-0 max-w-full flex-1 overflow-hidden">
+                      <span className="block max-w-full truncate font-bold" dir="auto">
                         {f.name}
                       </span>
-                      <span className="block truncate text-[12.5px] text-[var(--dim)]" dir="auto">
+                      <span className="block max-w-full truncate text-[12.5px] text-[var(--dim)]" dir="auto">
                         {f.path} • {grouped(f.count)} ملف
                       </span>
                     </span>
@@ -2698,7 +2698,7 @@ export function DeviceFiles({
         {scanning && <Spinner label="جارٍ فحص ملفات المجلد…" />}
 
         {!scanning && searching && (
-          <section aria-label="نتائج البحث" className="mt-2 rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm">
+          <section aria-label="نتائج البحث" className="mt-2 max-w-full overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm">
             <p className="py-1 text-[13px] font-semibold text-[var(--dim)]">
               {filesLabel(searchResults.length)} تطابق «{query.trim()}»
             </p>
@@ -2709,7 +2709,7 @@ export function DeviceFiles({
         {!scanning && !searching && view.kind === "category" && (
           <section
             aria-label={title}
-            className="mt-2 rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm"
+            className="mt-2 max-w-full overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm"
           >
             {index ? (
               <>
@@ -3267,7 +3267,7 @@ export function DeviceFiles({
                     {relativeDate(nativeOp.modified)}
                   </p>
                 )}
-                <p className="break-all" dir="ltr">
+                <p className="max-w-full truncate" dir="auto">
                   <span className="font-bold">المسار: </span>
                   {nativeOp.path}
                 </p>

@@ -463,18 +463,18 @@ export function StoredFileRow({
         type="button"
         onClick={onOpen}
         aria-label={`فتح ${file.name}`}
-        className="flex w-full items-center gap-3 py-3 text-start transition active:opacity-70"
+        className="flex w-full max-w-full items-center gap-3 overflow-hidden py-3 text-start transition active:opacity-70"
       >
         {isImage && thumb ? (
           <img src={thumb} alt="" className="h-11 w-11 shrink-0 rounded-[12px] object-cover" />
         ) : (
           <FileIcon name={file.name} type={file.blob.type} />
         )}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-bold" dir="auto">
+        <span className="min-w-0 max-w-full flex-1 overflow-hidden">
+          <span className="block max-w-full truncate text-[15px] font-bold" dir="auto">
             {file.name}
           </span>
-          <span className="block text-[13px] text-[var(--dim)]">
+          <span className="block max-w-full truncate text-[13px] text-[var(--dim)]" dir="auto">
             {formatBytes(file.size)} • {relativeDate(file.createdAt)}
           </span>
         </span>

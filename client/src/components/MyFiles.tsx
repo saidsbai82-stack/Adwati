@@ -362,7 +362,7 @@ export function MyFiles({
         <p className="py-10 text-center text-[var(--dim)]">لا نتائج مطابقة للبحث أو التصفية.</p>
       )}
 
-      <ul className={grid ? "mt-3 grid grid-cols-2 gap-3" : "mt-1 divide-y divide-[var(--border)]"} aria-label="قائمة ملفاتي">
+      <ul className={grid ? "mt-3 grid grid-cols-2 gap-3 [&>*]:min-w-0" : "mt-1 max-w-full divide-y divide-[var(--border)]"} aria-label="قائمة ملفاتي">
         {visible.map((f) => (
           <li key={f.id} className={grid ? "rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-sm" : "py-1"}>
             <div className={`flex items-center gap-2.5 ${grid ? "flex-wrap" : ""}`}>
@@ -375,12 +375,12 @@ export function MyFiles({
                 type="button"
                 aria-label={`فتح ${f.name}`}
                 onClick={() => actions.openViewer({ name: f.name, blob: f.blob })}
-                className="min-w-0 flex-1 text-start"
+                className="min-w-0 max-w-full flex-1 overflow-hidden text-start"
               >
-                <span className="block truncate font-semibold" dir="auto">
+                <span className="block max-w-full truncate font-semibold" dir="auto">
                   {f.name}
                 </span>
-                <span className="block text-xs text-[var(--dim)]">
+                <span className="block max-w-full truncate text-xs text-[var(--dim)]" dir="auto">
                   {KIND_LABEL[f.kind]} • {formatBytes(f.size)} • {relativeDate(f.createdAt)}
                 </span>
               </button>
@@ -454,7 +454,7 @@ export function MyFiles({
             )}
             {confirmDelete === f.id && (
               <div className="mt-3 flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2.5 dark:bg-red-950">
-                <p className="flex-1 text-sm font-semibold text-red-800 dark:text-red-200">
+                <p className="min-w-0 flex-1 break-words text-sm font-semibold text-red-800 dark:text-red-200">
                   نقل «{f.name}» إلى سلة المحذوفات؟
                 </p>
                 <button

@@ -97,8 +97,18 @@ input[type="range"] { accent-color: var(--accent); }
 html,
 body,
 #root {
-  max-width: 100%;
+  width: 100%;
+  max-width: 100vw;
   overflow-x: clip;
+}
+
+/* عرض التطبيق = عرض الهاتف تمامًا: لا عنصر يدفع التخطيط أفقيًا.
+   أسماء الملفات والمسارات الطويلة تُقصّ بنقط (…) داخل صفّها. */
+main, section, ul, li { max-width: 100%; }
+li, button { min-width: 0; }
+.truncate {
+  max-width: 100%;
+  unicode-bidi: plaintext;
 }
 
 body {

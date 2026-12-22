@@ -193,7 +193,7 @@ export function App() {
           {badge > 0 && (
             <span
               aria-hidden
-              className="absolute -end-4 -top-1.5 flex h-5 min-w-5 max-w-11 items-center justify-center truncate rounded-full bg-[#ef4444] px-1 text-[11px] font-bold leading-none text-white"
+              className="absolute -end-3 -top-1.5 flex h-5 min-w-5 max-w-10 items-center justify-center truncate rounded-full bg-[#ef4444] px-1 text-[11px] font-bold leading-none text-white"
             >
               {badge >= 1000
                 ? `${(badge / 1000).toFixed(badge >= 10000 ? 0 : 1).replace(/\.0$/, "")}k`
@@ -315,7 +315,7 @@ export function App() {
         aria-label="التنقل الرئيسي"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-[var(--surface)]/97 pb-safe shadow-[0_-4px_24px_rgb(26_20_60/0.08)] backdrop-blur"
       >
-        <div className="mx-auto flex max-w-[560px] px-2">
+        <div className="mx-auto flex w-full max-w-[560px] px-2">
           {navItem("الرئيسية", <HomeIcon size={23} strokeWidth={2.1} />, "home")}
           {navItem("الملفات", <FolderOpen size={23} strokeWidth={2.1} />, "files", filesCount)}
           {navItem("الأدوات", <LayoutGrid size={23} strokeWidth={2.1} />, "tools")}
